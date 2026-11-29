@@ -1,25 +1,52 @@
 # SnowView
 
-SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://github.com/mg-chao/snow-shot) do [mg-chao](https://github.com/mg-chao) phát triển. Phần dưới đây mô tả các thay đổi đến **SnowView 1.6.5-0.3** và giới thiệu tính năng mới trong **1.6.5-0.4**, đều dựa trên [Snow Shot v1.6.5](https://github.com/mg-chao/snow-shot/releases/tag/v1.6.5_snow-shot).
+[Tiếng Việt](#tiếng-việt) · [English](#english) · [Ảnh minh họa / Screenshots](#ảnh-minh-họa--screenshots)
 
-[Mã nguồn SnowView 1.6.5-0.3](https://github.com/datbi201/snow-view/tree/1.6.5-0.3) · [So sánh với Snow Shot v1.6.5](https://github.com/datbi201/snow-view/compare/v1.6.5_snow-shot...1.6.5-0.3) · [Tài liệu Snow Shot gốc](#snow-shot)
+## Tiếng Việt
 
-## SnowView thay đổi gì so với Snow Shot v1.6.5?
+SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://github.com/mg-chao/snow-shot) do [mg-chao](https://github.com/mg-chao) phát triển. Các thay đổi dưới đây bao quát từ [Snow Shot v1.6.5](https://github.com/mg-chao/snow-shot/releases/tag/v1.6.5_snow-shot) đến **SnowView 1.6.5-0.4**.
 
-- **Mở tệp trực tiếp trong cửa sổ xem và chỉnh ảnh.** Trên Windows, lệnh `--view-with-snow-shot` mở ảnh với filmstrip bên dưới để chuyển giữa các tệp trong cùng thư mục. Dòng thông tin hiển thị tên, kích thước, dung lượng và vị trí ảnh trong danh sách.
-- **Thanh công cụ ảnh riêng.** Có lật ngang, lật dọc, xoay, crop, chỉnh ảnh, Auto Enhance, bộ lọc, Fit và 1:1. Thanh công cụ ảnh có nút lớn hơn. Cả thanh công cụ ảnh và thanh chú thích đều có thể kéo và bám vào bốn cạnh cửa sổ.
-- **Crop & Straighten trong bảng bên phải.** Chọn tỷ lệ tự do, gốc, 1:1, 4:3, 16:9 hoặc 3:2. Khi chỉnh góc theo bước 1°, ảnh xoay phía sau khung crop giữ thẳng. Khung có thể vượt ra ngoài mép ảnh, với ba cách điền phần mở rộng là **Auto**, **White** và **Empty**.
-- **Xác nhận khi gộp chú thích.** Khi ảnh đã có chú thích, Crop, Rotate và Flip hỏi trước khi gộp chú thích vào ảnh. Có thể dùng Undo để trở lại các lớp chú thích chỉnh sửa được trong phạm vi 10 lệnh tiếp theo.
-- **Chỉnh màu với xem trước trực tiếp.** Có chỉnh độ sáng, tương phản, bão hòa, độ nét, Auto Enhance và 10 bộ lọc màu với thanh cường độ. Điều chỉnh màu áp dụng lên lớp ảnh nền để các chú thích vẫn chỉnh sửa được.
-- **Save As theo ảnh đang mở.** Hộp thoại lưu bắt đầu tại thư mục của tệp ảnh hiện tại và điền sẵn tên tệp.
+[Mã nguồn SnowView 1.6.5-0.3](https://github.com/datbi201/snow-view/tree/1.6.5-0.3) · [So sánh bản gốc với 1.6.5-0.3](https://github.com/datbi201/snow-view/compare/v1.6.5_snow-shot...1.6.5-0.3) · [Tài liệu Snow Shot gốc](#snow-shot)
+
+### Từ 1.6.5-0.1 đến 1.6.5-0.3
+
+- **Mở và duyệt ảnh trên Windows.** Lệnh `--view-with-snow-shot` mở tệp trực tiếp trong cửa sổ xem và chỉnh ảnh. Dải ảnh thu nhỏ (filmstrip) cho phép chuyển giữa các tệp cùng thư mục. Dòng thông tin hiển thị tên tệp, kích thước, dung lượng và vị trí ảnh trong danh sách.
+- **Thanh công cụ ảnh riêng.** Có lật ngang, lật dọc, xoay, crop, chỉnh ảnh, Auto Enhance, bộ lọc, Fit và 1:1. Bản 0.3 tăng kích thước nút trên thanh công cụ ảnh. Cả thanh công cụ ảnh và thanh chú thích đều có thể kéo và bám vào bốn cạnh cửa sổ.
+- **Crop & Straighten trong bảng bên phải.** Chọn tỷ lệ tự do, tỷ lệ gốc, 1:1, 4:3, 16:9 hoặc 3:2. Khi chỉnh góc theo bước 1°, ảnh xoay phía sau khung crop giữ thẳng. Khung có thể mở rộng ra ngoài mép ảnh với ba tùy chọn điền nền **Auto**, **White** và **Empty**.
+- **Xác nhận trước khi gộp chú thích.** Khi ảnh có chú thích, Crop, Rotate và Flip hỏi trước khi gộp chúng vào ảnh. Undo có thể khôi phục các lớp chú thích có thể chỉnh sửa được trong phạm vi 10 lệnh tiếp theo.
+- **Chỉnh ảnh với xem trước trực tiếp.** Có các điều khiển độ sáng, tương phản, bão hòa và độ nét, cùng Auto Enhance và 10 bộ lọc màu với thanh cường độ. Các thao tác chỉnh màu tác động lên ảnh nền để chú thích vẫn có thể chỉnh sửa.
+- **Save As theo tệp đang mở.** Hộp thoại lưu bắt đầu tại thư mục của ảnh hiện tại và điền sẵn tên tệp.
 
 ### Mới trong SnowView 1.6.5-0.4
 
-- **Chỉnh sửa bằng ứng dụng bên ngoài.** Trên Windows, mở menu **Edit with** (biểu tượng bút chì) ở cuối thanh công cụ ảnh để mở ảnh đang xem bằng **Paint**, **PhotoCraft** hoặc một ứng dụng khác qua **Choose another app…**. Nếu ảnh có thay đổi chưa lưu, SnowView cho phép lưu rồi mở, mở ảnh gốc hoặc hủy.
+- **Chỉnh sửa bằng ứng dụng bên ngoài.** Trên Windows, bấm biểu tượng bút chì **Edit with** để mở ảnh đang xem trong **Paint**, **PhotoCraft** hoặc chọn ứng dụng khác qua **Choose another app…**. Nếu có sửa đổi chưa lưu, chọn **Save and open**, **Open original** hoặc **Cancel**. Khi quay lại SnowView, ảnh được tải lại nếu tệp thay đổi trên đĩa và cửa sổ không có chỉnh sửa chưa lưu. Nếu có, SnowView hỏi tải lại hay giữ chỉnh sửa hiện tại.
+- **Save và Save As thay cho Quick save.** **Ctrl+S** ghi thẳng vào tệp hiện tại và chuyển sang Save As nếu ảnh chưa có đường dẫn. **Ctrl+Shift+S** luôn mở hộp thoại lưu để chọn tên tệp, thư mục và tùy chọn định dạng.
+- **Sửa bố cục thanh công cụ ở tỷ lệ hiển thị 100%.** Các nút **Save** và **Crop Rows** giữ đúng kích thước sau khi đổi tỷ lệ hiển thị.
 
-## Ảnh minh họa
+## English
 
-### Xác nhận gộp chú thích
+SnowView extends the image viewer and editor in [Snow Shot](https://github.com/mg-chao/snow-shot) by [mg-chao](https://github.com/mg-chao). The changes below cover [Snow Shot v1.6.5](https://github.com/mg-chao/snow-shot/releases/tag/v1.6.5_snow-shot) through **SnowView 1.6.5-0.4**.
+
+[SnowView 1.6.5-0.3 source](https://github.com/datbi201/snow-view/tree/1.6.5-0.3) · [Compare upstream with 1.6.5-0.3](https://github.com/datbi201/snow-view/compare/v1.6.5_snow-shot...1.6.5-0.3) · [Original Snow Shot documentation](#snow-shot)
+
+### Changes through 1.6.5-0.3
+
+- **Open and browse images on Windows.** The `--view-with-snow-shot` command opens files directly in the image viewer and editor. The filmstrip lets you switch between files in the same folder. The information bar shows the filename, dimensions, file size, and position in the list.
+- **Dedicated image toolbar.** Flip horizontally or vertically, rotate, crop, adjust the image, use Auto Enhance or filters, fit the image to the window, or view it at 1:1. Version 0.3 enlarges the image toolbar buttons. The image and annotation toolbars can both be dragged and snapped to any of the four window edges.
+- **Crop & Straighten in the right pane.** Choose Free, Original, 1:1, 4:3, 16:9, or 3:2. Adjusting the angle in 1° increments rotates the image behind a level crop frame. The frame can extend beyond the image, with **Auto**, **White**, and **Empty** fill options.
+- **Confirm before flattening annotations.** When annotations are present, Crop, Rotate, and Flip ask before merging them into the image. Undo can restore editable annotation layers within the next 10 commands.
+- **Image adjustments with live preview.** Adjust brightness, contrast, saturation, or sharpness, use Auto Enhance, or choose from 10 color filters with an intensity slider. Color edits apply to the base image and keep annotations editable.
+- **Save As starts from the current file.** The dialog opens in the current image's folder and prefills its filename.
+
+### New in SnowView 1.6.5-0.4
+
+- **Edit in an external app.** On Windows, click the **Edit with** pencil icon to open the current image in **Paint** or **PhotoCraft**, or select a different editor through **Choose another app…**. For unsaved changes, choose **Save and open**, **Open original**, or **Cancel**. When you return to SnowView, it reloads a file changed on disk if there are no unsaved edits. Otherwise, it asks whether to reload or keep the current edits.
+- **Save and Save As replace Quick save.** **Ctrl+S** writes to the current file and opens Save As for images without a file path. **Ctrl+Shift+S** always opens the save dialog so you can choose the filename, folder, and format options.
+- **Toolbar layout fix at 100% display scaling.** The **Save** and **Crop Rows** buttons retain their intended size after a change in display scaling.
+
+## Ảnh minh họa / Screenshots
+
+### Xác nhận gộp chú thích / Flatten annotations
 
 ![Hộp thoại Flatten annotations với nút Cancel và Flatten and continue, phía dưới là filmstrip và thông tin ảnh](docs/imgs/snowview/flatten-annotations.png)
 
@@ -27,11 +54,11 @@ SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://gith
 
 ![Khung crop giữ thẳng trên ảnh đang xoay 14 độ, cạnh bảng tỷ lệ và lựa chọn nền mở rộng](docs/imgs/snowview/crop-and-straighten.png)
 
-### Bộ lọc màu
+### Bộ lọc màu / Color filters
 
 ![Bảng Color filters với 10 bộ lọc, Sepia đang được xem trước và thanh Intensity ở 100 phần trăm](docs/imgs/snowview/color-filters.png)
 
-### Chỉnh sửa bằng ứng dụng bên ngoài
+### Chỉnh sửa bằng ứng dụng bên ngoài / Edit in an external app
 
 ![Menu Edit with trên thanh công cụ SnowView hiển thị Paint, PhotoCraft và Choose another app](docs/imgs/snowview/edit-with-external-app.png)
 
