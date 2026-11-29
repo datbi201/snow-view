@@ -1617,6 +1617,10 @@
             <translation>Записать экран</translation>
         </message>
         <message>
+            <source>Save</source>
+            <translation>Сохранить</translation>
+        </message>
+        <message>
             <source>Save as file</source>
             <translation>Сохранить как файл</translation>
         </message>
@@ -4513,6 +4517,10 @@
         <message>
             <source>Runs when AirDrop confirms sharing</source>
             <translation>Выполняется, когда AirDrop подтверждает отправку</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>Сохранить</translation>
         </message>
         <message>
             <source>Save as file</source>

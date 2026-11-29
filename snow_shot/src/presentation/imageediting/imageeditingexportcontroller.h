@@ -19,7 +19,7 @@ namespace snow_shot::presentation {
 // Content selection and saved checkpoints remain the editor's responsibility.
 class ImageEditingExportController final : public QObject {
   public:
-    enum class Operation { Copy, Save, QuickSave, Print, Upload, AirDrop, Pin };
+    enum class Operation { Copy, Save, SaveAs, Print, Upload, AirDrop, Pin };
     using Content = std::variant<ScreenshotExportSource, ScreenshotRecognitionFileSnapshot>;
     using CopyContent = std::variant<ScreenshotExportSource,
 #if SNOW_SHOT_ENABLE_DOCUMENT_RECOGNITION
@@ -33,6 +33,7 @@ class ImageEditingExportController final : public QObject {
     };
     struct SaveOptions {
         QString initialFilePath;
+        bool directOverwrite = false;
         std::function<void(const QString&)> fileSaved;
     };
     using Completion = std::function<void(bool, QString)>;

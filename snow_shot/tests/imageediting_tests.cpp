@@ -49,8 +49,10 @@
 #include <QPainter>
 #include "widgets/button.h"
 #include "widgets/color_picker.h"
+#include "widgets/context_menu.h"
 #include "widgets/input_number.h"
 #include "widgets/slider.h"
+#include <QAction>
 #include "snow_shot/presentation/screenshotrecognitionsessioncontroller.h"
 #include "snow_shot/presentation/screenshotrecognitionwindow.h"
 #include "recognition_attachment_test_access.h"
@@ -580,11 +582,9 @@ void verifyRecognitionOverlayViewport() {
     const auto previousCloud = cloud.settings();
     const auto previousDirectory = output.imageSaveDirectory();
     const auto previousFormat = output.imageFormat();
-    const auto previousName = output.autoSaveFilenameFormat();
     const auto restoreOutput = qScopeGuard([&] {
         output.setImageSaveDirectory(previousDirectory);
         output.setImageFormat(previousFormat);
-        output.setAutoSaveFilenameFormat(previousName);
         cloud.setSettings(previousCloud);
     });
     QTemporaryDir directory;
@@ -638,10 +638,9 @@ void verifyRecognitionOverlayViewport() {
         action();
         awaitCondition([&] { return completed == expected; }, "image output completes once");
     };
-    const auto save = [&](const QString& name) {
-        require(output.setAutoSaveFilenameFormat(name), "choose a unique test output filename");
-        invoke([&] { window.palette()->quickSaveRequested(); });
-        return QImage(directory.filePath(name + QStringLiteral(".png")));
+    const auto save = [&](const QString&) {
+        invoke([&] { window.palette()->cloudUploadRequested(); });
+        return QImage::fromData(server.body);
     };
     window.palette()->ocrRequested();
     const auto bounds = window.document()->bounds();
@@ -779,8 +778,9 @@ void verifyRecognitionFeedback(snow_shot::presentation::ImageEditingSource origi
     const QString downloadKey = QStringLiteral("imageEditingModelDownload");
     const QString statusKey = QStringLiteral("imageEditingRecognitionStatus");
     DeferredOcr provider;
-    ImageEditingWindow window(
-        {[&] { return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr}; }});
+    ImageEditingWindow window({[&] {
+        return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr};
+    }});
     original.flattened = true;
     window.present(original);
     require(!statusMessage(window),
@@ -877,8 +877,9 @@ void verifyRecognitionFeedback(snow_shot::presentation::ImageEditingSource origi
     oversized.image = QImage(3840, 2161, QImage::Format_ARGB32_Premultiplied);
     oversized.image.fill(Qt::transparent);
     oversized.canvasRect = QRectF(QPointF(), QSizeF(oversized.image.size()));
-    ImageEditingWindow limited(
-        {[&] { return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr}; }});
+    ImageEditingWindow limited({[&] {
+        return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr};
+    }});
     limited.present(oversized);
     limited.palette()->ocrRequested();
     auto* warning = editorMessage(limited, statusKey);
@@ -904,32 +905,40 @@ void verifyCanvasToolbar(snow_shot::presentation::ImageEditingSource original) {
     auto* adjust = canvas->findChild<AdButton*>(QStringLiteral("snowViewAdjust"));
     auto* fit = canvas->findChild<AdButton*>(QStringLiteral("imageEditingFit"));
     auto* actual = canvas->findChild<AdButton*>(QStringLiteral("imageEditingActualSize"));
+    auto* editWith = canvas->findChild<AdButton*>(QStringLiteral("snowViewEditWith"));
     auto* hint = canvas->findChild<CanvasStatusReadout*>(QStringLiteral("imageEditingZoom"));
     require(hint && hint->isHidden() && !hint->dismissalTimer()->isActive(),
             "opening an image must fit it without flashing a scale readout");
     require(window.modal()->windowTitle() == QStringLiteral("Snow Shot"),
             "editor window title defaults to Snow Shot");
-    require(
-        toolbar && toolbar->parentWidget() == canvas && !toolbar->isWindow() &&
-            toolbar->isVisible() && crop && flipH && adjust && fit && actual &&
-            crop->parentWidget() == toolbar && flipH->parentWidget() == toolbar &&
-            adjust->parentWidget() == toolbar && fit->parentWidget() == toolbar &&
-            actual->parentWidget() == toolbar,
-        "transform, crop, adjust, and zoom actions share one top toolbar over the image canvas");
+    require(toolbar && toolbar->parentWidget() == canvas && !toolbar->isWindow() &&
+                toolbar->isVisible() && crop && flipH && adjust && fit && actual && editWith &&
+                crop->parentWidget() == toolbar && flipH->parentWidget() == toolbar &&
+                adjust->parentWidget() == toolbar && fit->parentWidget() == toolbar &&
+                actual->parentWidget() == toolbar && editWith->parentWidget() == toolbar,
+            "transform, crop, adjust, zoom, and edit-with actions share one top toolbar over the "
+            "image canvas");
     require(
         fit->text().isEmpty() && fit->iconRef().isValid() && fit->size() == QSize(48, 48) &&
             fit->toolTip() == QStringLiteral("Fit image to window") && actual->text().isEmpty() &&
             actual->iconRef().isValid() && actual->size() == fit->size() &&
             actual->toolTip() == QStringLiteral("View at actual size (100%)") &&
             crop->text().isEmpty() && crop->iconRef().isValid() && crop->size() == fit->size() &&
-            crop->isCheckable() && crop->toolTip() == QStringLiteral("Crop image (C)"),
+            crop->isCheckable() && crop->toolTip() == QStringLiteral("Crop image (C)") &&
+            editWith->text().isEmpty() && editWith->iconRef().isValid() &&
+            editWith->size() == fit->size() && editWith->toolTip() == QStringLiteral("Edit with"),
         "unified canvas actions use the enlarged 48x48 toolbar presentation");
-    for (auto* action : {crop, fit, actual})
+    for (auto* action : {crop, fit, actual, editWith})
         require(action->buttonStyle() == AdButton::ButtonStyle::Text &&
                     action->sizeClass() == AdButton::SizeClass::Small &&
                     action->focusPolicy() == Qt::StrongFocus &&
                     action->accessibleName() == action->toolTip(),
                 "unified canvas actions retain keyboard focus and accessible labels");
+    require(
+        !window.palette()->findChild<AdButton*>(QStringLiteral("screenshotQuickSaveButton")) &&
+            window.palette()->findChild<AdButton*>(QStringLiteral("screenshotSaveButton")) &&
+            window.palette()->findChild<AdButton*>(QStringLiteral("screenshotSaveAsFileButton")),
+        "floating palette removes Quick save and exposes both Save and Save As");
     require(!window.palette()->window()->findChild<AdButton*>(QStringLiteral("imageEditingFit")) &&
                 !window.palette()->window()->findChild<AdButton*>(
                     QStringLiteral("imageEditingActualSize")),
@@ -1529,29 +1538,16 @@ void verifySaveDefaultsToCurrentFilePath() {
         [&] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled); });
 
     static_cast<void>(settings.setSaveAsFileDialog(QStringLiteral("system")));
-    window.palette()->saveRequested();
-    auto* nativeSave = window.canvas()->window()->findChild<QFileDialog*>(
-        QStringLiteral("screenshotManualSaveDialog"));
-    require(nativeSave, "system Save dialog opens for file-backed editor");
-    const QStringList selected = nativeSave->selectedFiles();
-    require(
-        !selected.isEmpty() &&
-            QFileInfo(nativeSave->directory().absolutePath()).canonicalFilePath() ==
-                QFileInfo(dir.path()).canonicalFilePath() &&
-            QFileInfo(selected.first()).canonicalFilePath() ==
-                QFileInfo(filePath).canonicalFilePath() &&
-            nativeSave->selectedNameFilter().contains(QStringLiteral("jpg"), Qt::CaseInsensitive),
-        "system Save dialog defaults to original file directory, path, stem, and JPEG format");
-    nativeSave->reject();
-    QApplication::processEvents();
-    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
-    static_cast<void>(settings.setSaveAsFileDialog(QStringLiteral("snow_shot")));
-    window.palette()->saveRequested();
+    // 1) Save As (Ctrl+Shift+S) must open ScreenshotSaveAsFileDialog with quality/compression
+    // options pre-filled with the original file path and format, even if dialog setting is system.
+    QKeyEvent saveAsKey(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+    QApplication::sendEvent(window.canvas(), &saveAsKey);
+    QApplication::processEvents();
     auto* customModal =
         window.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
     require(customModal && customModal->isOpen() && customModal->contentWidget(),
-            "custom Save dialog opens for file-backed editor");
+            "Ctrl+Shift+S Save As opens ScreenshotSaveAsFileDialog regardless of system setting");
     auto* dirEdit =
         customModal->contentWidget()->findChild<QLineEdit*>(QStringLiteral("saveDirectoryInput"));
     auto* nameEdit =
@@ -1559,8 +1555,63 @@ void verifySaveDefaultsToCurrentFilePath() {
     require(dirEdit && nameEdit &&
                 QDir::cleanPath(dirEdit->text()) == QDir::cleanPath(dir.path()) &&
                 nameEdit->text() == QStringLiteral("report.photo.v2"),
-            "custom Save dialog pre-fills original directory and stem");
+            "Save As dialog pre-fills original directory and stem");
     customModal->reject();
+    QApplication::processEvents();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    // 2) Save (Ctrl+S) overwrites the backing file directly without opening any modal/dialog.
+    auto* rotateCw = window.canvas()->findChild<adqt::widgets::AdButton*>(
+        QStringLiteral("snowViewRotateClockwise"));
+    require(rotateCw, "rotate clockwise button exists for Save overwrite test");
+    rotateCw->click();
+    QApplication::processEvents();
+    require(window.dirty() && window.document()->image().size() == QSize(18, 24),
+            "rotating image marks document dirty and swaps dimensions");
+    QKeyEvent saveKey(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier);
+    QApplication::sendEvent(window.canvas(), &saveKey);
+    awaitCondition([&] { return !window.dirty(); },
+                   "Ctrl+S overwrites original file directly and clears dirty state");
+    require(
+        !window.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal")) &&
+            !window.canvas()->window()->findChild<QFileDialog*>(
+                QStringLiteral("screenshotManualSaveDialog")),
+        "Ctrl+S direct save opens no Save As or native file dialog");
+    const QImage savedDiskImage(filePath);
+    require(!savedDiskImage.isNull() && savedDiskImage.size() == QSize(18, 24),
+            "Ctrl+S writes transformed image directly onto the original file path");
+
+    // 3) Edit with popup menu discovers editors and prompts Save/OpenOriginal/Cancel when dirty.
+    auto* editWith =
+        window.canvas()->findChild<adqt::widgets::AdButton*>(QStringLiteral("snowViewEditWith"));
+    require(editWith, "Edit with button exists on top image toolbar");
+    editWith->click();
+    QApplication::processEvents();
+    auto* editWithMenu =
+        editWith->findChild<adqt::widgets::AdContextMenu*>(QStringLiteral("snowViewEditWithMenu"));
+    require(editWithMenu, "clicking Edit with opens AdContextMenu");
+    auto* chooseApp =
+        editWithMenu->findChild<QAction*>(QStringLiteral("snowViewEditWithChooseApp"));
+    require(chooseApp, "Edit with menu includes Choose another app...");
+    rotateCw->click();
+    QApplication::processEvents();
+    require(window.dirty(), "image becomes dirty before Edit with dirty-prompt test");
+    chooseApp->trigger();
+    QApplication::processEvents();
+    auto* editSaveModal =
+        window.findChild<adqt::widgets::AdModal*>(QStringLiteral("snowViewEditWithSaveModal"));
+    auto* editSaveFooter = editSaveModal ? editSaveModal->footerWidget() : nullptr;
+    require(
+        editSaveModal && editSaveModal->isOpen() && editSaveFooter &&
+            editSaveFooter->findChild<adqt::widgets::AdButton*>(
+                QStringLiteral("snowViewEditWithSaveAndOpen")) &&
+            editSaveFooter->findChild<adqt::widgets::AdButton*>(
+                QStringLiteral("snowViewEditWithOpenOriginal")) &&
+            editSaveFooter->findChild<adqt::widgets::AdButton*>(
+                QStringLiteral("snowViewEditWithCancel")),
+        "Edit with prompts Save and open / Open original / Cancel when image has unsaved edits");
+    editSaveFooter->findChild<adqt::widgets::AdButton*>(QStringLiteral("snowViewEditWithCancel"))
+        ->click();
     QApplication::processEvents();
     window.shutdown();
 }
@@ -2973,55 +3024,23 @@ void runImageEditingTests() {
     QApplication::sendEvent(textEditor->viewport(), &textWheel);
     require(textEditor->font() == textFont && ocr.canvas()->zoom() == cameraZoom,
             "recognition controls own wheel input and do not change the drawing camera");
-    QTemporaryDir exportDirectory;
-    const snow_shot::storage::ScreenshotSettings exportSettings;
-    const QString oldDirectory = exportSettings.imageSaveDirectory();
-    require(exportSettings.setImageSaveDirectory(exportDirectory.path()),
-            "configure isolated Quick Save directory");
     int fileExports = 0;
-    bool fileSucceeded = false;
-    QObject::connect(&ocr, &ImageEditingWindow::exportFinished, &ocr, [&](bool success) {
-        ++fileExports;
-        fileSucceeded = success;
-    });
-    ocr.recognition()->setTextDraft(QStringLiteral("Quick Save text"));
-    ocr.palette()->quickSaveRequested();
-    awaitCondition([&] { return fileExports == 1; }, "text Quick Save completes");
-    const auto textFiles =
-        QDir(exportDirectory.path()).entryList({QStringLiteral("*.txt")}, QDir::Files);
-    require(fileSucceeded && textFiles.size() == 1 && !ocr.dirty() && ocr.modal()->isOpen(),
-            "Quick Save uses configured directory, saves the text checkpoint, and stays open");
-    QFile savedText(QDir(exportDirectory.path()).filePath(textFiles.first()));
-    require(savedText.open(QIODevice::ReadOnly) &&
-                savedText.readAll() == QByteArrayLiteral("Quick Save text"),
-            "text Quick Save preserves exact recognition content");
-    savedText.close();
-    require(exportSettings.setImageSaveDirectory(savedText.fileName()),
-            "configure failure fixture");
-    ocr.recognition()->setTextDraft(QStringLiteral("Still unsaved"));
-    ocr.palette()->quickSaveRequested();
-    awaitCondition([&] { return fileExports == 2; }, "failed Quick Save completes");
-    require(!fileSucceeded && ocr.dirty() &&
-                ocr.recognition()->textDraft() == QStringLiteral("Still unsaved"),
-            "failed export preserves the editor and its unsaved content");
-    static_cast<void>(exportSettings.setImageSaveDirectory(oldDirectory));
-    const bool previousNativeDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QObject::connect(&ocr, &ImageEditingWindow::exportFinished, &ocr, [&](bool) { ++fileExports; });
+    ocr.recognition()->setTextDraft(QStringLiteral("Save As text"));
     QTimer::singleShot(0, &ocr, [&] {
-        QPointer<QFileDialog> dialog = ocr.canvas()->window()->findChild<QFileDialog*>();
-        require(dialog, "recognition Save As opens a result dialog");
+        QPointer<adqt::widgets::AdModal> dialog =
+            ocr.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+        require(dialog && dialog->isOpen(), "recognition Save As opens a result dialog");
         ocr.shutdown();
-        if (dialog)
-            dialog->reject();
     });
-    ocr.palette()->saveRequested();
+    ocr.palette()->saveAsRequested();
     awaitCondition([&] { return !ocr.modal()->isOpen(); },
                    "recognition Save As remains nonblocking and can be closed");
-    require(fileExports == 2, "closing during recognition Save As prevents a late export callback");
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previousNativeDialogs);
+    require(fileExports == 0, "closing during recognition Save As prevents a late export callback");
     DeferredOcr provider;
-    ImageEditingWindow fresh(
-        {[&] { return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr}; }});
+    ImageEditingWindow fresh({[&] {
+        return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr};
+    }});
     fresh.present(original);
     fresh.palette()->ocrRequested();
     require(provider.pending.size() == 1, "fresh OCR starts once");
@@ -3191,14 +3210,21 @@ void runImageEditingTests() {
         ++outputCount;
         outputSucceeded = success;
     });
-    require(exportSettings.setImageSaveDirectory(exportDirectory.path()),
+    QTemporaryDir exportDirectory;
+    const snow_shot::storage::ScreenshotSettings exportSettings;
+    const QString oldDirectory = exportSettings.imageSaveDirectory();
+    const bool oldShowSaveResult = exportSettings.showSaveResult();
+    require(exportSettings.setImageSaveDirectory(exportDirectory.path()) &&
+                exportSettings.setShowSaveResult(false),
             "drawing export directory");
-    const bool nativeDialogsDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreExportSettings = qScopeGuard([&] {
+        static_cast<void>(exportSettings.setImageSaveDirectory(oldDirectory));
+        static_cast<void>(exportSettings.setShowSaveResult(oldShowSaveResult));
+    });
     outputs.palette()->saveRequested();
-    auto* saveDialog = outputs.canvas()->window()->findChild<QFileDialog*>(
-        QStringLiteral("screenshotManualSaveDialog"));
-    require(saveDialog, "Save as file uses the existing dialog");
+    auto* saveDialog =
+        outputs.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(saveDialog && saveDialog->isOpen(), "Save on unsaved drawing opens Save As dialog");
     saveDialog->reject();
     awaitCondition([&] { return outputCount == 1; }, "save cancellation completes");
     require(!outputSucceeded && outputs.dirty() && outputs.modal()->isOpen(),
@@ -3206,19 +3232,27 @@ void runImageEditingTests() {
     require(!statusMessage(outputs), "cancelled export dismisses its loading message");
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     outputs.palette()->saveRequested();
-    saveDialog = outputs.canvas()->window()->findChild<QFileDialog*>(
-        QStringLiteral("screenshotManualSaveDialog"));
-    require(saveDialog, "save can retry after cancellation");
+    saveDialog =
+        outputs.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(saveDialog && saveDialog->isOpen() && saveDialog->contentWidget(),
+            "save can retry after cancellation");
+    auto* dirEdit =
+        saveDialog->contentWidget()->findChild<QLineEdit*>(QStringLiteral("saveDirectoryInput"));
+    auto* nameEdit =
+        saveDialog->contentWidget()->findChild<QLineEdit*>(QStringLiteral("saveFilenameInput"));
+    require(dirEdit && nameEdit && saveDialog->acceptButton(), "Save As fields exist");
+    awaitCondition([&] { return saveDialog->acceptButton()->isEnabled(); },
+                   "Save As dialog finishes loading preview");
+    dirEdit->setText(exportDirectory.path());
+    nameEdit->setText(QStringLiteral("editor-result"));
     const auto destination = exportDirectory.filePath(QStringLiteral("editor-result.png"));
-    saveDialog->selectFile(destination);
-    QMetaObject::invokeMethod(saveDialog, "accept", Qt::DirectConnection);
+    saveDialog->acceptButton()->click();
     awaitCondition([&] { return outputCount == 2; }, "manual image save completes");
     require(outputSucceeded && QFileInfo::exists(destination) && !outputs.dirty(),
             "successful save marks only current drawing content saved");
     require(statusMessage(outputs) &&
                 statusMessage(outputs)->type() == adqt::widgets::AdMessage::Type::Success,
             "completed image file export displays a success message");
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogsDisabled);
     require(outputs.document()->crop(Axis::Columns, 1, 2), "print fixture");
     const auto printSize = outputs.document()->image().size();
     outputs.palette()->printRequested();
@@ -3247,10 +3281,20 @@ void runImageEditingTests() {
     require(statusMessage(outputs) &&
                 statusMessage(outputs)->type() == adqt::widgets::AdMessage::Type::Error,
             "failed image export replaces the spinner with an error message");
-    outputs.palette()->quickSaveRequested();
-    awaitCondition([&] { return outputCount == 6; }, "drawing Quick Save completes");
-    require(outputSucceeded && !outputs.dirty() && outputs.modal()->isOpen(),
-            "drawing Quick Save saves the current checkpoint without closing");
+    outputs.palette()->saveRequested();
+    awaitCondition([&] { return outputCount == 6; },
+                   "Save after manual save overwrites the saved path directly");
+    require(outputSucceeded && !outputs.dirty() &&
+                !outputs.findChild<adqt::widgets::AdModal*>(
+                    QStringLiteral("screenshotSaveAsFileModal")),
+            "direct Save overwrites without reopening Save As dialog");
+    outputs.palette()->saveAsRequested();
+    auto* fallbackSaveAs =
+        outputs.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(fallbackSaveAs && fallbackSaveAs->isOpen(),
+            "Save As always opens the Save As dialog even when a saved path exists");
+    fallbackSaveAs->reject();
+    QApplication::processEvents();
     static_cast<void>(exportSettings.setImageSaveDirectory(oldDirectory));
     outputs.shutdown();
     ImageEditingWindowCoordinator coordinator({});

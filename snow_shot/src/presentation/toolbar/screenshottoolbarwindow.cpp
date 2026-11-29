@@ -351,8 +351,6 @@ void ScreenshotToolbarWindow::connectActionCommands(ScreenshotToolPalette& toolP
             [this]() { m_commands.pinSelectionToScreen(); });
     connect(&toolPalette, &ScreenshotToolPalette::pinWindowRequested, this,
             [this]() { m_commands.pinWindowSelectionToScreen(); });
-    connect(&toolPalette, &ScreenshotToolPalette::quickSaveRequested, this,
-            [this]() { m_commands.quickSaveSelection(); });
     connect(&toolPalette, &ScreenshotToolPalette::airDropRequested, this,
             [this]() { m_commands.airDropSelection(); });
     connect(&toolPalette, &ScreenshotToolPalette::printRequested, this,
@@ -360,6 +358,8 @@ void ScreenshotToolbarWindow::connectActionCommands(ScreenshotToolPalette& toolP
     connect(&toolPalette, &ScreenshotToolPalette::cloudUploadRequested, this,
             [this] { m_commands.uploadSelectionToCloud(); });
     connect(&toolPalette, &ScreenshotToolPalette::saveRequested, this,
+            [this]() { m_commands.saveSelectionToFile(); });
+    connect(&toolPalette, &ScreenshotToolPalette::saveAsRequested, this,
             [this]() { m_commands.saveSelectionToFile(); });
     connect(&toolPalette, &ScreenshotToolPalette::cancelRequested, this,
             [this]() { m_commands.cancelCapture(); });

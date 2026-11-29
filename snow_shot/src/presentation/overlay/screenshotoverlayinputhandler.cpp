@@ -1445,11 +1445,10 @@ void ScreenshotOverlayInputHandler::handleMouseCompletion(snow_shot::mouse::Acti
         actionId = QStringLiteral("copy_to_clipboard");
         break;
     case ShotSave:
-        actionId = QStringLiteral("save_as_file");
+        actionId = QStringLiteral("save");
         break;
     case ShotQuickSave:
-        actionId = QStringLiteral("quick_save");
-        break;
+        return;
     case ShotPin:
         actionId = QStringLiteral("pin_to_screen");
         break;

@@ -97,9 +97,9 @@ enum class Icon {
     ScrollingScreenshot,
     Print,
     AirDrop,
+    Save,
     SaveAsFile,
     UploadToCloud,
-    QuickSave,
     Cancel,
     Copy,
     Confirm,
@@ -250,9 +250,8 @@ struct EditorDescriptor {
              QT_TRANSLATE_NOOP("ScreenshotToolbarEditorSettingsWidget", "Print"), Icon::Print},
             {"airdrop", "ScreenshotToolbarEditorSettingsWidget",
              QT_TRANSLATE_NOOP("ScreenshotToolbarEditorSettingsWidget", "AirDrop"), Icon::AirDrop},
-            {"quick-save", "ScreenshotToolbarEditorSettingsWidget",
-             QT_TRANSLATE_NOOP("ScreenshotToolbarEditorSettingsWidget", "Quick save"),
-             Icon::QuickSave},
+            {"save", "ScreenshotToolbarEditorSettingsWidget",
+             QT_TRANSLATE_NOOP("ScreenshotToolbarEditorSettingsWidget", "Save"), Icon::Save},
             {"upload-to-cloud", "ScreenshotToolbarEditorSettingsWidget",
              QT_TRANSLATE_NOOP("ScreenshotToolbarEditorSettingsWidget", "Upload to cloud"),
              Icon::UploadToCloud},
@@ -402,8 +401,8 @@ editorDescriptors(storage::ScreenshotToolbarLayoutKind kind) {
                 id == QStringLiteral("convert-to-markdown") ||
                 id == QStringLiteral("convert-to-html") ||
                 id == QStringLiteral("text-recognition") ||
-                id == QStringLiteral("text-translation") || id == QStringLiteral("save-as-file") ||
-                id == QStringLiteral("quick-save") || id == QStringLiteral("upload-to-cloud") ||
+                id == QStringLiteral("text-translation") || id == QStringLiteral("save") ||
+                id == QStringLiteral("save-as-file") || id == QStringLiteral("upload-to-cloud") ||
                 id == QStringLiteral("print") || id == QStringLiteral("airdrop") ||
                 id == QStringLiteral("copy") || id == QStringLiteral("confirm")) {
                 result.push_back(descriptor);
@@ -483,8 +482,9 @@ editorDescriptors(storage::ScreenshotToolbarLayoutKind kind) {
         {QStringLiteral("text-recognition")},
         {QStringLiteral("text-translation")},
         {QStringLiteral("scrolling-screenshot")},
+        {QStringLiteral("save")},
         {QStringLiteral("upload-to-cloud"), QStringLiteral("airdrop"), QStringLiteral("print"),
-         QStringLiteral("quick-save"), QStringLiteral("save-as-file")},
+         QStringLiteral("save-as-file")},
         {QStringLiteral("separator")},
         {QStringLiteral("cancel")},
         {QStringLiteral("copy")},
@@ -511,8 +511,9 @@ defaultPositions(storage::ScreenshotToolbarLayoutKind kind) {
             {QStringLiteral("text-recognition")},
             {QStringLiteral("text-translation")},
             {QStringLiteral("separator")},
+            {QStringLiteral("save")},
             {QStringLiteral("upload-to-cloud"), QStringLiteral("airdrop"), QStringLiteral("print"),
-             QStringLiteral("quick-save"), QStringLiteral("save-as-file")},
+             QStringLiteral("save-as-file")},
             {QStringLiteral("copy")},
             {QStringLiteral("confirm-separator")},
             {QStringLiteral("confirm")},
@@ -605,21 +606,19 @@ normalizedLayout(const storage::ScreenshotToolbarLayout& input, const QStringLis
             hidden.insert(QStringLiteral("upload-to-cloud"));
         }
     }
-    if (known.contains(QStringLiteral("quick-save")) &&
-        !positioned.contains(QStringLiteral("quick-save")) &&
-        !hidden.contains(QStringLiteral("quick-save"))) {
-        for (QStringList& position : result.positions) {
-            const qsizetype saveIndex = position.indexOf(QStringLiteral("save-as-file"));
-            if (saveIndex >= 0) {
-                position.insert(saveIndex, QStringLiteral("quick-save"));
-                positioned.insert(QStringLiteral("quick-save"));
+    if (known.contains(QStringLiteral("save")) && !positioned.contains(QStringLiteral("save")) &&
+        !hidden.contains(QStringLiteral("save"))) {
+        for (qsizetype i = 0; i < result.positions.size(); ++i) {
+            if (result.positions.at(i).contains(QStringLiteral("save-as-file"))) {
+                result.positions.insert(i, {QStringLiteral("save")});
+                positioned.insert(QStringLiteral("save"));
                 break;
             }
         }
-        if (!positioned.contains(QStringLiteral("quick-save")) &&
+        if (!positioned.contains(QStringLiteral("save")) &&
             hidden.contains(QStringLiteral("save-as-file"))) {
-            result.hidden.push_back(QStringLiteral("quick-save"));
-            hidden.insert(QStringLiteral("quick-save"));
+            result.hidden.push_back(QStringLiteral("save"));
+            hidden.insert(QStringLiteral("save"));
         }
     }
     if (known.contains(QStringLiteral("print")) && !positioned.contains(QStringLiteral("print")) &&
@@ -627,9 +626,7 @@ normalizedLayout(const storage::ScreenshotToolbarLayout& input, const QStringLis
         for (QStringList& position : result.positions) {
             const qsizetype saveIndex = position.indexOf(QStringLiteral("save-as-file"));
             if (saveIndex >= 0) {
-                const qsizetype quickIndex = position.indexOf(QStringLiteral("quick-save"));
-                position.insert(quickIndex >= 0 ? std::min(quickIndex, saveIndex) : saveIndex,
-                                QStringLiteral("print"));
+                position.insert(saveIndex, QStringLiteral("print"));
                 positioned.insert(QStringLiteral("print"));
                 break;
             }
@@ -665,11 +662,7 @@ normalizedLayout(const storage::ScreenshotToolbarLayout& input, const QStringLis
             if (save < 0)
                 continue;
             const qsizetype print = position.indexOf(QStringLiteral("print"));
-            const qsizetype quick = position.indexOf(QStringLiteral("quick-save"));
-            position.insert(print >= 0   ? print
-                            : quick >= 0 ? quick
-                                         : save,
-                            QStringLiteral("airdrop"));
+            position.insert(print >= 0 ? print : save, QStringLiteral("airdrop"));
             positioned.insert(QStringLiteral("airdrop"));
             break;
         }
@@ -1095,8 +1088,8 @@ moveItemToHidden(const storage::ScreenshotToolbarLayout& input,
         return custom::OcrTranslate();
     case Icon::ScrollingScreenshot:
         return custom::ScrollingScreenshot();
-    case Icon::QuickSave:
-        return custom::QuickSave();
+    case Icon::Save:
+        return custom::Save();
     case Icon::Copy:
         return adqt::icons::antd::outlined::Copy();
     case Icon::Confirm:
@@ -1110,7 +1103,7 @@ moveItemToHidden(const storage::ScreenshotToolbarLayout& input,
     case Icon::UploadToCloud:
         return adqt::icons::antd::outlined::CloudUpload();
     case Icon::SaveAsFile:
-        return custom::Save();
+        return adqt::icons::antd::outlined::FileAdd();
     case Icon::RecordingStart:
         return custom::RecordingStart();
     case Icon::RecordingPause:

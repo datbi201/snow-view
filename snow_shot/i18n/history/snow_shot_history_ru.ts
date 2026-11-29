@@ -193,6 +193,10 @@
             <translation>Применить обрезку (Enter)</translation>
         </message>
         <message>
+            <source>Apply filter (Enter)</source>
+            <translation>Применить фильтр (Enter)</translation>
+        </message>
+        <message>
             <source>Aspect ratio</source>
             <translation>Соотношение сторон</translation>
         </message>
@@ -203,6 +207,10 @@
         <message>
             <source>Auto enhance</source>
             <translation>Автоулучшение</translation>
+        </message>
+        <message>
+            <source>B&amp;W Contrast</source>
+            <translation>Ч/Б контраст</translation>
         </message>
         <message>
             <source>Brightness</source>
@@ -221,12 +229,32 @@
             <translation>Отменить обрезку (Esc)</translation>
         </message>
         <message>
+            <source>Cancel filter (Esc)</source>
+            <translation>Отменить фильтр (Esc)</translation>
+        </message>
+        <message>
+            <source>Choose another app...</source>
+            <translation>Выбрать другое приложение...</translation>
+        </message>
+        <message>
+            <source>Color filters</source>
+            <translation>Цветовые фильтры</translation>
+        </message>
+        <message>
             <source>Contrast</source>
             <translation>Контрастность</translation>
         </message>
         <message>
             <source>Convert to grayscale</source>
             <translation>Преобразовать в оттенки серого</translation>
+        </message>
+        <message>
+            <source>Cool</source>
+            <translation>Холодный</translation>
+        </message>
+        <message>
+            <source>Could not launch external editor</source>
+            <translation>Не удалось запустить внешний редактор</translation>
         </message>
         <message>
             <source>Could not read the selected image files. Please try again</source>
@@ -241,12 +269,24 @@
             <translation>Обрезать изображение (C)</translation>
         </message>
         <message>
+            <source>Edit with</source>
+            <translation>Открыть в</translation>
+        </message>
+        <message>
             <source>Empty</source>
             <translation>Прозрачный</translation>
         </message>
         <message>
             <source>Extended canvas fill</source>
             <translation>Заполнение расширенной области</translation>
+        </message>
+        <message>
+            <source>Fade</source>
+            <translation>Выцветание</translation>
+        </message>
+        <message>
+            <source>File changed on disk</source>
+            <translation>Файл на диске изменён</translation>
         </message>
         <message>
             <source>Fill extended area with white</source>
@@ -273,16 +313,56 @@
             <translation>Свободно</translation>
         </message>
         <message>
+            <source>Grayscale</source>
+            <translation>Оттенки серого</translation>
+        </message>
+        <message>
             <source>Image rotation angle (-180° to +180°, 1° step)</source>
             <translation>Угол поворота изображения (от -180° до +180°, шаг 1°)</translation>
+        </message>
+        <message>
+            <source>Intensity</source>
+            <translation>Интенсивность</translation>
+        </message>
+        <message>
+            <source>Keep current edits</source>
+            <translation>Оставить текущие правки</translation>
         </message>
         <message>
             <source>Leave extended area transparent</source>
             <translation>Оставить расширенную область прозрачной</translation>
         </message>
         <message>
+            <source>Negative</source>
+            <translation>Негатив</translation>
+        </message>
+        <message>
+            <source>Nostalgia</source>
+            <translation>Ностальгия</translation>
+        </message>
+        <message>
+            <source>Open original</source>
+            <translation>Открыть оригинал</translation>
+        </message>
+        <message>
             <source>Original</source>
             <translation>Оригинал</translation>
+        </message>
+        <message>
+            <source>Paint</source>
+            <translation>Paint</translation>
+        </message>
+        <message>
+            <source>PhotoCraft</source>
+            <translation>PhotoCraft</translation>
+        </message>
+        <message>
+            <source>Photoshop</source>
+            <translation>Photoshop</translation>
+        </message>
+        <message>
+            <source>Reload</source>
+            <translation>Перезагрузить</translation>
         </message>
         <message>
             <source>Reset</source>
@@ -309,68 +389,24 @@
             <translation>Насыщенность</translation>
         </message>
         <message>
-            <source>Sharpen</source>
-            <translation>Резкость</translation>
+            <source>Save and open</source>
+            <translation>Сохранить и открыть</translation>
         </message>
         <message>
-            <source>Apply filter (Enter)</source>
-            <translation>Применить фильтр (Enter)</translation>
-        </message>
-        <message>
-            <source>B&amp;W Contrast</source>
-            <translation>Ч/Б контраст</translation>
-        </message>
-        <message>
-            <source>Cancel filter (Esc)</source>
-            <translation>Отменить фильтр (Esc)</translation>
-        </message>
-        <message>
-            <source>Color filters</source>
-            <translation>Цветовые фильтры</translation>
-        </message>
-        <message>
-            <source>Cool</source>
-            <translation>Холодный</translation>
-        </message>
-        <message>
-            <source>Fade</source>
-            <translation>Выцветание</translation>
-        </message>
-        <message>
-            <source>Grayscale</source>
-            <translation>Оттенки серого</translation>
-        </message>
-        <message>
-            <source>Intensity</source>
-            <translation>Интенсивность</translation>
-        </message>
-        <message>
-            <source>Negative</source>
-            <translation>Негатив</translation>
-        </message>
-        <message>
-            <source>Nostalgia</source>
-            <translation>Ностальгия</translation>
+            <source>Save changes before opening?</source>
+            <translation>Сохранить изменения перед открытием?</translation>
         </message>
         <message>
             <source>Sepia</source>
             <translation>Сепия</translation>
         </message>
         <message>
+            <source>Sharpen</source>
+            <translation>Резкость</translation>
+        </message>
+        <message>
             <source>Snow Shot</source>
             <translation>Snow Shot</translation>
-        </message>
-        <message>
-            <source>Vintage</source>
-            <translation>Винтаж</translation>
-        </message>
-        <message>
-            <source>Vivid</source>
-            <translation>Яркий</translation>
-        </message>
-        <message>
-            <source>Warm</source>
-            <translation>Тёплый</translation>
         </message>
         <message>
             <source>Swap ratio</source>
@@ -397,12 +433,32 @@
             <translation>Не удалось загрузить изображение</translation>
         </message>
         <message>
+            <source>The image file was modified by another application. Reload it from disk and discard your unsaved changes?</source>
+            <translation>Файл изображения был изменён другим приложением. Перезагрузить его с диска и отменить несохранённые изменения?</translation>
+        </message>
+        <message>
             <source>The image is too large or there is not enough memory to load it</source>
             <translation>Изображение слишком большое или не хватает памяти для его загрузки</translation>
         </message>
         <message>
             <source>This action applies to the flattened image. Existing annotations will be merged into the image and can still be undone back to editable layers within the next 10 commands.</source>
             <translation>Действие применяется к сведённому изображению. Существующие аннотации будут объединены с изображением, и их можно будет вернуть к редактируемым слоям отменой в течение следующих 10 команд.</translation>
+        </message>
+        <message>
+            <source>This image has unsaved changes. Save the file before opening it in the external editor?</source>
+            <translation>Изображение содержит несохранённые изменения. Сохранить файл перед открытием во внешнем редакторе?</translation>
+        </message>
+        <message>
+            <source>Vintage</source>
+            <translation>Винтаж</translation>
+        </message>
+        <message>
+            <source>Vivid</source>
+            <translation>Яркий</translation>
+        </message>
+        <message>
+            <source>Warm</source>
+            <translation>Тёплый</translation>
         </message>
         <message>
             <source>White</source>

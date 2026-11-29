@@ -8,6 +8,7 @@
 #include "snow_shot/presentation/canvasdrawingpreferences.h"
 #include "imageeditingexportcontroller.h"
 #include "snow_shot/presentation/imageeditingcanvas.h"
+#include "snow_shot/presentation/components/actionpopupmenu.h"
 #include "snow_shot/presentation/components/canvasactiontoolbar.h"
 #include "snow_shot/presentation/components/imagedropsurface.h"
 #include "snow_shot/presentation/collagedocument.h"
@@ -55,13 +56,17 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFileIconProvider>
 #include <QFileInfo>
 #include <QPainter>
 #include <QPainterPath>
+#include <QProcess>
 #include <QScreen>
 #include <QScopedValueRollback>
 #include <QScopeGuard>
 #include <QScrollArea>
+#include <QSettings>
+#include <QStandardPaths>
 #include <tuple>
 #include <QSignalBlocker>
 #include <QThread>
@@ -554,6 +559,122 @@ class SnowViewTaskPanePanel final : public QWidget {
         painter.drawLine(QPointF(0.5, 0.0), QPointF(0.5, static_cast<qreal>(height())));
     }
 };
+
+struct SnowViewExternalEditor {
+    QString id;
+    QString label;
+    QString executablePath;
+};
+
+QString snowViewNormalizeExecutableCandidate(QString raw) {
+    raw = raw.trimmed();
+    if (raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"')) && raw.size() >= 2)
+        raw = raw.mid(1, raw.size() - 2);
+    if (raw.isEmpty())
+        return {};
+    const QFileInfo info(raw);
+    return (info.exists() && info.isFile()) ? QDir::toNativeSeparators(info.absoluteFilePath())
+                                            : QString{};
+}
+
+QString snowViewFindRegistryAppPath(const QString& exeName) {
+#ifdef Q_OS_WIN
+    const QStringList roots = {
+        QStringLiteral(
+            "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") +
+            exeName,
+        QStringLiteral(
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") +
+            exeName,
+    };
+    for (const QString& root : roots) {
+        const QSettings reg(root, QSettings::NativeFormat);
+        if (const QString resolved =
+                snowViewNormalizeExecutableCandidate(reg.value(QStringLiteral(".")).toString());
+            !resolved.isEmpty())
+            return resolved;
+        const QString dirPath = reg.value(QStringLiteral("Path")).toString().trimmed();
+        if (!dirPath.isEmpty()) {
+            if (const QString combined =
+                    snowViewNormalizeExecutableCandidate(QDir(dirPath).filePath(exeName));
+                !combined.isEmpty())
+                return combined;
+        }
+    }
+#else
+    Q_UNUSED(exeName);
+#endif
+    return {};
+}
+
+QString snowViewFirstExistingExecutable(const QStringList& candidates) {
+    for (const QString& candidate : candidates) {
+        if (const QString resolved = snowViewNormalizeExecutableCandidate(candidate);
+            !resolved.isEmpty())
+            return resolved;
+    }
+    return {};
+}
+
+QVector<SnowViewExternalEditor> snowViewDiscoverExternalEditors() {
+    QVector<SnowViewExternalEditor> editors;
+#ifdef Q_OS_WIN
+    const QString systemRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+    const QString localAppData =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString programFiles =
+        qEnvironmentVariable("ProgramFiles", QStringLiteral("C:/Program Files"));
+    const QString programFilesX86 =
+        qEnvironmentVariable("ProgramFiles(x86)", QStringLiteral("C:/Program Files (x86)"));
+
+    if (const QString paint = snowViewFirstExistingExecutable({
+            snowViewFindRegistryAppPath(QStringLiteral("mspaint.exe")),
+            QStandardPaths::findExecutable(QStringLiteral("mspaint.exe")),
+            QDir(localAppData).filePath(QStringLiteral("Microsoft/WindowsApps/mspaint.exe")),
+            QDir(systemRoot).filePath(QStringLiteral("System32/mspaint.exe")),
+        });
+        !paint.isEmpty()) {
+        editors.push_back({QStringLiteral("paint"),
+                           QCoreApplication::translate("ImageEditingWindow", "Paint"), paint});
+    }
+
+    QStringList photoshopCandidates = {
+        snowViewFindRegistryAppPath(QStringLiteral("Photoshop.exe")),
+        QStandardPaths::findExecutable(QStringLiteral("Photoshop.exe")),
+    };
+    for (const QString& pfRoot : {programFiles, programFilesX86}) {
+        const QDir adobeDir(QDir(pfRoot).filePath(QStringLiteral("Adobe")));
+        if (!adobeDir.exists())
+            continue;
+        const QStringList dirs =
+            adobeDir.entryList({QStringLiteral("Adobe Photoshop*")},
+                               QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+        for (const QString& dirName : dirs)
+            photoshopCandidates.push_back(
+                adobeDir.filePath(dirName + QStringLiteral("/Photoshop.exe")));
+    }
+    if (const QString photoshop = snowViewFirstExistingExecutable(photoshopCandidates);
+        !photoshop.isEmpty()) {
+        editors.push_back({QStringLiteral("photoshop"),
+                           QCoreApplication::translate("ImageEditingWindow", "Photoshop"),
+                           photoshop});
+    }
+
+    if (const QString photocraft = snowViewFirstExistingExecutable({
+            snowViewFindRegistryAppPath(QStringLiteral("photocraft.exe")),
+            QStandardPaths::findExecutable(QStringLiteral("photocraft.exe")),
+            QDir(programFiles).filePath(QStringLiteral("PhotoCraft/photocraft.exe")),
+            QDir(programFilesX86).filePath(QStringLiteral("PhotoCraft/photocraft.exe")),
+            QDir(localAppData).filePath(QStringLiteral("Programs/PhotoCraft/photocraft.exe")),
+        });
+        !photocraft.isEmpty()) {
+        editors.push_back({QStringLiteral("photocraft"),
+                           QCoreApplication::translate("ImageEditingWindow", "PhotoCraft"),
+                           photocraft});
+    }
+#endif
+    return editors;
+}
 } // namespace
 
 struct ImageEditingWindow::Impl {
@@ -596,6 +717,22 @@ struct ImageEditingWindow::Impl {
     AdButton* adjustButton = nullptr;
     AdButton* autoEnhanceButton = nullptr;
     AdButton* grayscaleButton = nullptr;
+    AdButton* editWithButton = nullptr;
+    ActionPopupMenu* editWithMenu = nullptr;
+    struct DiskFileStamp {
+        QDateTime lastModified;
+        qint64 size = -1;
+        bool valid = false;
+    };
+    DiskFileStamp diskFileStamp;
+    struct ExternalEditorTarget {
+        QString executablePath;
+        QString label;
+        bool chooseAnotherApp = false;
+    };
+    std::optional<ExternalEditorTarget> pendingExternalEditor;
+    QPointer<AdModal> externalEditModal;
+    QPointer<AdModal> externalReloadModal;
     SnowViewTaskPanePanel* taskPane = nullptr;
     QStackedWidget* taskStack = nullptr;
     QWidget* cropTaskPage = nullptr;
@@ -750,6 +887,12 @@ struct ImageEditingWindow::Impl {
         fit = imageToolbar->addAction(adqt::icons::antd::outlined::Fullscreen(), "imageEditingFit");
         actual = imageToolbar->addAction(icons::custom::outlined::ActualSize(),
                                          "imageEditingActualSize");
+        imageToolbar->addSeparator();
+        editWithButton =
+            imageToolbar->addAction(adqt::icons::antd::outlined::Edit(), "snowViewEditWith");
+        editWithMenu = new ActionPopupMenu(
+            editWithButton, [this] { return createEditWithMenu(); },
+            ActionPopupMenu::Placement::BottomLeft, ActionPopupMenu::Surface::Widget);
         imageToolbar->hide();
         imageToolbar->adjustSize();
         floating->setObjectName(QStringLiteral("imageEditingToolbar"));
@@ -1366,8 +1509,8 @@ struct ImageEditingWindow::Impl {
                          [this] { exportContent(ExportOperation::Pin); });
         QObject::connect(palette, &ScreenshotToolPalette::saveRequested, &q,
                          [this] { exportContent(ExportOperation::Save); });
-        QObject::connect(palette, &ScreenshotToolPalette::quickSaveRequested, &q,
-                         [this] { exportContent(ExportOperation::QuickSave); });
+        QObject::connect(palette, &ScreenshotToolPalette::saveAsRequested, &q,
+                         [this] { exportContent(ExportOperation::SaveAs); });
         QObject::connect(palette, &ScreenshotToolPalette::printRequested, &q,
                          [this] { exportContent(ExportOperation::Print); });
         QObject::connect(palette, &ScreenshotToolPalette::cloudUploadRequested, &q,
@@ -1563,7 +1706,7 @@ struct ImageEditingWindow::Impl {
                         QStringLiteral("table_recognition"), QStringLiteral("qr_code_recognition"),
                         QStringLiteral("text_recognition"), QStringLiteral("text_recognition_copy"),
                         QStringLiteral("text_translation"), QStringLiteral("copy_to_clipboard"),
-                        QStringLiteral("save_as_file"), QStringLiteral("quick_save"),
+                        QStringLiteral("save"), QStringLiteral("save_as_file"),
                         QStringLiteral("print"), QStringLiteral("upload_to_cloud"),
                         QStringLiteral("move_tool"), QStringLiteral("pin_to_screen")}
                          .contains(it.key()))
@@ -1722,6 +1865,11 @@ struct ImageEditingWindow::Impl {
         grayscaleButton->setToolTip(
             QCoreApplication::translate("ImageEditingWindow", "Color filters"));
         grayscaleButton->setAccessibleName(grayscaleButton->toolTip());
+        if (editWithButton) {
+            editWithButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Edit with"));
+            editWithButton->setAccessibleName(editWithButton->toolTip());
+        }
         if (cropTaskPage) {
             cropPaneTitle->setText(
                 QCoreApplication::translate("ImageEditingWindow", "Crop & Straighten"));
@@ -1898,6 +2046,10 @@ struct ImageEditingWindow::Impl {
             picker->setPopupVisible(false);
         for (auto* select : palette->findChildren<adqt::widgets::AdSelect*>())
             select->setPopupVisible(false);
+        if (editWithButton) {
+            for (auto* menu : editWithButton->findChildren<adqt::widgets::AdContextMenu*>())
+                menu->hide();
+        }
         floating->hide();
         for (auto* child : floating->findChildren<QWidget*>())
             if (child->isWindow())
@@ -2731,6 +2883,239 @@ struct ImageEditingWindow::Impl {
                 syncFilmstripSelection();
         });
     }
+    void captureDiskFileStamp(const QString& path) {
+        if (path.isEmpty()) {
+            diskFileStamp = {};
+            return;
+        }
+        const QFileInfo info(path);
+        diskFileStamp = {info.lastModified(), info.size(), info.exists() && info.isFile()};
+    }
+    void refreshSavedFilmstripEntry(const QString& savedPath) {
+        if (savedPath.isEmpty())
+            return;
+        const QFileInfo savedInfo(savedPath);
+        if (!filmstrip || filmstripDirPath.isEmpty() ||
+            QString::compare(savedInfo.absolutePath(), filmstripDirPath, Qt::CaseInsensitive) !=
+                0) {
+            filmstripDirPath.clear();
+            refreshFilmstrip();
+            return;
+        }
+        QListWidgetItem* match = nullptr;
+        int matchRow = -1;
+        for (int row = 0; row < filmstrip->count(); ++row) {
+            auto* item = filmstrip->item(row);
+            if (item && QString::compare(item->data(Qt::UserRole).toString(), savedPath,
+                                         Qt::CaseInsensitive) == 0) {
+                match = item;
+                matchRow = row;
+                break;
+            }
+        }
+        if (!match) {
+            filmstripDirPath.clear();
+            refreshFilmstrip();
+            return;
+        }
+        if (filmstrip->currentRow() != matchRow) {
+            filmstripSyncing = true;
+            filmstrip->setCurrentRow(matchRow);
+            filmstripSyncing = false;
+        }
+        refreshMetadata();
+        const QSize thumbSize = filmstrip->iconSize();
+        const qreal dpr = std::max<qreal>(1.0, filmstrip->devicePixelRatioF());
+        const QSize pixelTarget(std::max(1, qRound(thumbSize.width() * dpr)),
+                                std::max(1, qRound(thumbSize.height() * dpr)));
+        const quint64 generation = filmstripGeneration;
+        auto decoded = std::make_shared<QImage>();
+        static_cast<void>(filmstripQueue.enqueue(
+            ScreenshotExportCoordinator::Priority::Background,
+            [savedPath, pixelTarget, decoded](const auto& cancel) {
+                *decoded = snowViewDecodeThumbnail(
+                    savedPath, pixelTarget, [&cancel] { return cancel.isCancellationRequested(); });
+                return ScreenshotExportTaskResult{};
+            },
+            [this, generation, matchRow, savedPath, dpr, decoded](auto) {
+                if (closing || generation != filmstripGeneration || !filmstrip || matchRow < 0 ||
+                    matchRow >= filmstrip->count() || decoded->isNull())
+                    return;
+                auto* targetItem = filmstrip->item(matchRow);
+                if (!targetItem || QString::compare(targetItem->data(Qt::UserRole).toString(),
+                                                    savedPath, Qt::CaseInsensitive) != 0)
+                    return;
+                QPixmap pixmap = QPixmap::fromImage(*decoded);
+                pixmap.setDevicePixelRatio(dpr);
+                targetItem->setIcon(pixmap);
+            }));
+    }
+    adqt::widgets::AdContextMenu* createEditWithMenu() {
+        if (!editWithButton || document.image().isNull() || loading || cropBusy || closing)
+            return nullptr;
+        auto* menu = new adqt::widgets::AdContextMenu(editWithButton);
+        menu->setObjectName(QStringLiteral("snowViewEditWithMenu"));
+        const QFileIconProvider iconProvider;
+        const auto editors = snowViewDiscoverExternalEditors();
+        for (const auto& editor : editors) {
+            QIcon icon = iconProvider.icon(QFileInfo(editor.executablePath));
+            if (icon.isNull())
+                icon = adqt::icons::makeIcon(adqt::icons::antd::outlined::Edit());
+            auto* action = menu->addAction(icon, editor.label);
+            action->setObjectName(QStringLiteral("snowViewEditWith_") + editor.id);
+            QObject::connect(action, &QAction::triggered, &q, [this, editor] {
+                openInExternalEditor({editor.executablePath, editor.label, false});
+            });
+        }
+        if (!editors.isEmpty())
+            menu->addSeparator();
+        auto* chooseApp = menu->addItem(
+            QCoreApplication::translate("ImageEditingWindow", "Choose another app..."),
+            adqt::icons::antd::outlined::AppstoreAdd());
+        chooseApp->setObjectName(QStringLiteral("snowViewEditWithChooseApp"));
+        QObject::connect(chooseApp, &QAction::triggered, &q, [this] {
+            openInExternalEditor(
+                {{},
+                 QCoreApplication::translate("ImageEditingWindow", "Choose another app..."),
+                 true});
+        });
+        return menu;
+    }
+    void launchExternalEditorNow(const ExternalEditorTarget& target, const QString& filePath) {
+        if (filePath.isEmpty())
+            return;
+        const QString nativePath = QDir::toNativeSeparators(filePath);
+        bool started = false;
+        if (target.chooseAnotherApp) {
+#ifdef Q_OS_WIN
+            started =
+                QProcess::startDetached(QStringLiteral("rundll32.exe"),
+                                        {QStringLiteral("shell32.dll,OpenAs_RunDLL"), nativePath});
+#endif
+        } else if (!target.executablePath.isEmpty()) {
+            started = QProcess::startDetached(target.executablePath, {nativePath});
+        }
+        if (!started)
+            message(QCoreApplication::translate("ImageEditingWindow",
+                                                "Could not launch external editor"));
+    }
+    void openInExternalEditor(ExternalEditorTarget target) {
+        if (document.image().isNull() || loading || cropBusy || closing || exporter.busy() ||
+            confirmation || flattenConfirmation || externalEditModal || externalReloadModal)
+            return;
+        if (!q.preparePendingEdits())
+            return;
+        if (currentFilePath.isEmpty()) {
+            pendingExternalEditor = std::move(target);
+            if (!exportContent(ExportOperation::SaveAs))
+                pendingExternalEditor.reset();
+            return;
+        }
+        if (!q.dirty()) {
+            launchExternalEditorNow(target, currentFilePath);
+            return;
+        }
+        auto* dialog = modal_window::createConfirmation(&q, surface->window());
+        dialog->setObjectName(QStringLiteral("snowViewEditWithSaveModal"));
+        externalEditModal = dialog;
+        dialog->setWindowTitle(
+            QCoreApplication::translate("ImageEditingWindow", "Save changes before opening?"));
+        dialog->setText(QCoreApplication::translate(
+            "ImageEditingWindow",
+            "This image has unsaved changes. Save the file before opening it in the external "
+            "editor?"));
+
+        auto* footer = new QWidget;
+        auto* footerLayout = new QHBoxLayout(footer);
+        footerLayout->setContentsMargins(0, 0, 0, 0);
+        footerLayout->setSpacing(8);
+        auto* openOriginalBtn = new AdButton(
+            QCoreApplication::translate("ImageEditingWindow", "Open original"), footer);
+        openOriginalBtn->setObjectName(QStringLiteral("snowViewEditWithOpenOriginal"));
+        auto* cancelBtn =
+            new AdButton(QCoreApplication::translate("ImageEditingWindow", "Cancel"), footer);
+        cancelBtn->setObjectName(QStringLiteral("snowViewEditWithCancel"));
+        auto* saveAndOpenBtn = new AdButton(
+            QCoreApplication::translate("ImageEditingWindow", "Save and open"), footer);
+        saveAndOpenBtn->setObjectName(QStringLiteral("snowViewEditWithSaveAndOpen"));
+        saveAndOpenBtn->setButtonStyle(AdButton::ButtonStyle::Solid);
+        saveAndOpenBtn->setAccentRole(AdButton::AccentRole::Primary);
+        saveAndOpenBtn->setDefault(true);
+        saveAndOpenBtn->setAutoDefault(true);
+        footerLayout->addWidget(openOriginalBtn);
+        footerLayout->addStretch(1);
+        footerLayout->addWidget(cancelBtn);
+        footerLayout->addWidget(saveAndOpenBtn);
+        dialog->setFooterWidget(footer);
+
+        enum class Choice { Cancel, SaveAndOpen, OpenOriginal };
+        auto choice = std::make_shared<Choice>(Choice::Cancel);
+        QObject::connect(saveAndOpenBtn, &AdButton::clicked, dialog, [dialog, choice] {
+            *choice = Choice::SaveAndOpen;
+            dialog->accept();
+        });
+        QObject::connect(openOriginalBtn, &AdButton::clicked, dialog, [dialog, choice] {
+            *choice = Choice::OpenOriginal;
+            dialog->reject();
+        });
+        QObject::connect(cancelBtn, &AdButton::clicked, dialog, [dialog, choice] {
+            *choice = Choice::Cancel;
+            dialog->reject();
+        });
+        QObject::connect(dialog, &AdModal::finished, &q,
+                         [this, target = std::move(target), choice](auto) mutable {
+                             externalEditModal = nullptr;
+                             if (closing)
+                                 return;
+                             if (*choice == Choice::SaveAndOpen) {
+                                 pendingExternalEditor = std::move(target);
+                                 if (!exportContent(ExportOperation::Save))
+                                     pendingExternalEditor.reset();
+                             } else if (*choice == Choice::OpenOriginal) {
+                                 launchExternalEditorNow(target, currentFilePath);
+                             }
+                         });
+        dialog->setOpen(true);
+        dialog->setInitialFocusWidget(saveAndOpenBtn);
+        saveAndOpenBtn->setFocus();
+    }
+    void checkExternalFileModified() {
+        if (closing || loading || cropBusy || exporter.busy() || currentFilePath.isEmpty() ||
+            !diskFileStamp.valid || confirmation || flattenConfirmation || externalEditModal ||
+            externalReloadModal)
+            return;
+        const QFileInfo info(currentFilePath);
+        if (!info.exists() || !info.isFile())
+            return;
+        if (info.lastModified() == diskFileStamp.lastModified && info.size() == diskFileStamp.size)
+            return;
+        diskFileStamp = {info.lastModified(), info.size(), true};
+        if (!q.dirty()) {
+            filmstripDirPath.clear();
+            q.presentFile(currentFilePath);
+            return;
+        }
+        auto* dialog = modal_window::createConfirmation(&q, surface->window());
+        dialog->setObjectName(QStringLiteral("snowViewExternalReloadModal"));
+        externalReloadModal = dialog;
+        dialog->setWindowTitle(
+            QCoreApplication::translate("ImageEditingWindow", "File changed on disk"));
+        dialog->setText(QCoreApplication::translate(
+            "ImageEditingWindow",
+            "The image file was modified by another application. Reload it from disk and discard "
+            "your unsaved changes?"));
+        dialog->setAcceptText(QCoreApplication::translate("ImageEditingWindow", "Reload"));
+        dialog->setRejectText(
+            QCoreApplication::translate("ImageEditingWindow", "Keep current edits"));
+        QObject::connect(dialog, &AdModal::finished, &q, [this](auto code) {
+            externalReloadModal = nullptr;
+            if (!closing && code == AdModal::DialogCode::Accepted && !currentFilePath.isEmpty()) {
+                filmstripDirPath.clear();
+                q.presentFile(currentFilePath);
+            }
+        });
+        dialog->setOpen(true);
+    }
     // SnowView Rev0.3: ask confirmation before flattening annotations when running base-raster
     // transforms/crop/adjust, keeping the pre-flatten vector layer undoable for 10 commands.
     void translateFlattenConfirmation() {
@@ -3562,6 +3947,8 @@ bool ImageEditingWindow::Impl::exportContent(ExportOperation operation) {
                                 QString error) {
         if (!lifetime || closing)
             return;
+        if (!success)
+            pendingExternalEditor.reset();
         if (operation == ExportOperation::Upload)
             palette->setCloudUploadBusy(false);
         if (success && !checkpoint.isEmpty()) {
@@ -3662,7 +4049,7 @@ bool ImageEditingWindow::Impl::exportContent(ExportOperation operation) {
     QByteArray checkpoint;
     bool recognitionContent = false;
     if (recognition &&
-        (operation == ExportOperation::Save || operation == ExportOperation::QuickSave)) {
+        (operation == ExportOperation::Save || operation == ExportOperation::SaveAs)) {
         auto snapshot = recognition->fileExportSnapshot();
         if (!lifetime || !recognition || recognition != session)
             return false;
@@ -3702,19 +4089,21 @@ bool ImageEditingWindow::Impl::exportContent(ExportOperation operation) {
         return false;
     palette->setCloudUploadBusy(operation == ExportOperation::Upload);
     ImageEditingExportController::SaveOptions saveOptions;
-    if (operation == ExportOperation::Save && !recognitionContent && !currentFilePath.isEmpty()) {
+    if ((operation == ExportOperation::Save || operation == ExportOperation::SaveAs) &&
+        !recognitionContent) {
+        if (operation == ExportOperation::Save && currentFilePath.isEmpty())
+            operation = ExportOperation::SaveAs;
         saveOptions.initialFilePath = currentFilePath;
+        saveOptions.directOverwrite =
+            (operation == ExportOperation::Save && !currentFilePath.isEmpty());
         saveOptions.fileSaved = [this, lifetime](const QString& savedPath) {
             if (!lifetime || closing || savedPath.isEmpty())
                 return;
-            if (!filmstripDirPath.isEmpty() &&
-                QString::compare(QFileInfo(savedPath).absolutePath(), filmstripDirPath,
-                                 Qt::CaseInsensitive) == 0) {
-                filmstripDirPath.clear();
-                refreshFilmstrip();
-            } else {
-                refreshMetadata();
-            }
+            currentFilePath = savedPath;
+            captureDiskFileStamp(savedPath);
+            refreshSavedFilmstripEntry(savedPath);
+            if (auto pending = std::exchange(pendingExternalEditor, std::nullopt))
+                launchExternalEditorNow(*pending, savedPath);
         };
     }
     exporter.start(operation, std::move(content), surface->window(), floating,
@@ -3736,6 +4125,7 @@ void ImageEditingWindow::presentEmpty() {
         return;
     // SnowView Rev0.1: no file backs the empty state.
     d.currentFilePath.clear();
+    d.diskFileStamp = {};
     d.refreshFilmstrip();
     ++d.loadGeneration;
     d.cancelLoading();
@@ -3791,6 +4181,7 @@ void ImageEditingWindow::paste() {
     // through presentFile and set the path there.
     if (paths.isEmpty()) {
         d.currentFilePath.clear();
+        d.diskFileStamp = {};
         d.refreshFilmstrip();
     }
     auto reservation = reserveImageStitchingImport(0);
@@ -3915,6 +4306,7 @@ void ImageEditingWindow::presentFile(QString path) {
         return;
     // SnowView Rev0.1: remember the opened file and show its folder in the filmstrip.
     d.currentFilePath = path;
+    d.captureDiskFileStamp(path);
     d.refreshFilmstrip();
     const auto generation = ++d.loadGeneration;
     d.cancelLoading();
@@ -4087,6 +4479,7 @@ void ImageEditingWindow::presentSource(ScreenshotExportSource source, QString or
         return;
     // SnowView Rev0.1: captures and other in-memory sources have no backing file.
     d.currentFilePath.clear();
+    d.diskFileStamp = {};
     d.refreshFilmstrip();
     const auto generation = ++d.loadGeneration;
     d.cancelLoading();
@@ -4295,7 +4688,10 @@ void ImageEditingWindow::shutdown() {
     auto& d = *m_impl;
     const QPointer<AdModal> confirmation = d.confirmation;
     const QPointer<AdModal> flattenConfirmation = d.flattenConfirmation;
+    const QPointer<AdModal> externalEditModal = d.externalEditModal;
+    const QPointer<AdModal> externalReloadModal = d.externalReloadModal;
     d.closing = true;
+    d.pendingExternalEditor.reset();
     d.adjustPreviewTimer.stop();
     d.adjustActive = false;
     d.adjustBaseImage = {};
@@ -4308,6 +4704,10 @@ void ImageEditingWindow::shutdown() {
     d.cropFlattenSource = {};
     if (flattenConfirmation)
         flattenConfirmation->reject();
+    if (externalEditModal)
+        externalEditModal->reject();
+    if (externalReloadModal)
+        externalReloadModal->reject();
     d.dropHint->hide();
     if (d.fileDialog) {
         d.fileDialog->reject();
@@ -4439,6 +4839,8 @@ bool ImageEditingWindow::eventFilter(QObject* object, QEvent* event) {
                    event->type() == QEvent::DevicePixelRatioChange) {
             m_impl->placeImageToolbar();
             m_impl->placeToolbar();
+        } else if (event->type() == QEvent::WindowActivate) {
+            m_impl->checkExternalFileModified();
         }
     }
     return QObject::eventFilter(object, event);

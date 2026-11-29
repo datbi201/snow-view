@@ -79,13 +79,9 @@ AdModal* customDialog(ImageEditingWindow& window) {
     return window.findChild<AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
 }
 
-QFileDialog* systemDialog(ImageEditingWindow& window) {
-    return window.canvas()->window()->findChild<QFileDialog*>(
-        QStringLiteral("screenshotManualSaveDialog"));
-}
-
-void saveWorkflow(bool custom, const QTemporaryDir& directory, bool showResult = false,
-                  ScreenshotImageFileFormat format = ScreenshotImageFileFormat::Png) {
+void saveWorkflow(const QTemporaryDir& directory, bool showResult = false,
+                  ScreenshotImageFileFormat format = ScreenshotImageFileFormat::Png,
+                  bool viaSaveAs = false) {
     using Axis = ImageEditingDocument::CropAxis;
     require(snow_shot::storage::ScreenshotSettings().setLastManualSaveFormat(QStringLiteral("png")),
             "each editor save starts from the PNG default");
@@ -102,11 +98,18 @@ void saveWorkflow(bool custom, const QTemporaryDir& directory, bool showResult =
         succeeded = success;
     });
 
-    window.palette()->saveRequested();
-    if (custom) {
+    const auto triggerDialog = [&] {
+        if (viaSaveAs)
+            window.palette()->saveAsRequested();
+        else
+            window.palette()->saveRequested();
+    };
+
+    triggerDialog();
+    {
         auto* dialog = customDialog(window);
-        require(dialog && dialog->isOpen() && !systemDialog(window),
-                "Image Editor honors the Snow Shot save-dialog preference");
+        require(dialog && dialog->isOpen(), "Image Editor always opens the Snow Shot Save As "
+                                            "dialog with format and quality options");
         auto* transient = dialog->contentWidget()->window()->windowHandle()->transientParent();
         auto* toolbar = window.palette()->window()->windowHandle();
 #ifdef Q_OS_MACOS
@@ -116,11 +119,6 @@ void saveWorkflow(bool custom, const QTemporaryDir& directory, bool showResult =
         require(dialog->ownerWindow() == window.canvas()->window() &&
                     dialog->windowModality() == Qt::WindowModal && transient == toolbar,
                 "custom save dialog belongs to the editor and stays above its floating toolbar");
-        dialog->reject();
-    } else {
-        auto* dialog = systemDialog(window);
-        require(dialog && dialog->isVisible() && !customDialog(window),
-                "Image Editor honors the system save-dialog preference");
         dialog->reject();
     }
     awaitCondition([&] { return exports == 1; }, "save cancellation completes once");
@@ -132,13 +130,11 @@ void saveWorkflow(bool custom, const QTemporaryDir& directory, bool showResult =
     const auto checkpoint = window.document()->checkpoint();
     const QString filename =
         showResult ? QStringLiteral("editor-result")
-                   : (custom ? QStringLiteral("editor-custom") : QStringLiteral("editor-system"));
-    const QString suffix = format == ScreenshotImageFileFormat::Tiff && !custom
-                               ? QStringLiteral("tif")
-                               : ScreenshotImageFileService::extension(format);
+                   : (viaSaveAs ? QStringLiteral("editor-save-as") : QStringLiteral("editor-save"));
+    const QString suffix = ScreenshotImageFileService::extension(format);
     const auto destination = directory.filePath(filename + u'.' + suffix);
-    window.palette()->saveRequested();
-    if (custom) {
+    triggerDialog();
+    {
         auto* dialog = customDialog(window);
         require(dialog && dialog->isOpen(), "custom save can retry after cancellation");
         auto* content = dialog->contentWidget();
@@ -150,15 +146,6 @@ void saveWorkflow(bool custom, const QTemporaryDir& directory, bool showResult =
         awaitCondition([&] { return dialog->acceptButton()->isEnabled(); },
                        "custom save enables writing after preparing the image");
         dialog->acceptButton()->click();
-    } else {
-        auto* dialog = systemDialog(window);
-        require(dialog && dialog->nameFilters().contains(
-                              ScreenshotImageFileService::dialogFilter(format)),
-                "system save can retry and exposes the selected image format");
-        dialog->selectNameFilter(ScreenshotImageFileService::dialogFilter(format));
-        dialog->selectFile(destination);
-        require(QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection),
-                "system save accepts the chosen destination");
     }
     require(window.document()->crop(Axis::Columns, 1, 3),
             "image changes while the captured save is pending");
@@ -189,7 +176,7 @@ void saveWorkflow(bool custom, const QTemporaryDir& directory, bool showResult =
     drainEvents();
 }
 
-void shutdownCancelsSave(bool custom) {
+void shutdownCancelsSave() {
     ImageEditingWindowCoordinator coordinator({});
     coordinator.presentSource(ScreenshotExportSource::fromImage(source().image));
     require(coordinator.windows().size() == 1, "save shutdown fixture owns one editor");
@@ -200,14 +187,8 @@ void shutdownCancelsSave(bool custom) {
     QObject::connect(window, &ImageEditingWindow::exportFinished, &coordinator,
                      [&](bool) { ++exports; });
     window->palette()->saveRequested();
-    QPointer<QObject> dialog;
-    if (custom) {
-        dialog = customDialog(*window);
-        require(dialog && customDialog(*window)->isOpen(), "custom save is pending at shutdown");
-    } else {
-        dialog = systemDialog(*window);
-        require(dialog && systemDialog(*window)->isVisible(), "system save is pending at shutdown");
-    }
+    QPointer<QObject> dialog = customDialog(*window);
+    require(dialog && customDialog(*window)->isOpen(), "custom save is pending at shutdown");
     coordinator.shutdown();
     awaitCondition([&] { return !dialog && !window; },
                    "shutdown destroys the editor and its pending save dialog");
@@ -525,8 +506,9 @@ void conversionAvailabilityTracksProvidersAndCache() {
     require(server.listen(QHostAddress::LocalHost), "start an isolated pending conversion service");
     const auto serviceUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
     std::unique_ptr<SnowShotApiClient> provider;
-    ImageEditingWindow window(
-        {[&] { return ScreenshotPinnedRecognitionProviders{nullptr, nullptr, provider.get()}; }});
+    ImageEditingWindow window({[&] {
+        return ScreenshotPinnedRecognitionProviders{nullptr, nullptr, provider.get()};
+    }});
     window.present(conversionAvailabilitySource());
     useStandaloneConversionButtons(window);
     requireConversionState(window, false);
@@ -929,18 +911,15 @@ void runImageEditingSaveTests() {
                 settings.setLastManualSaveFormat(QStringLiteral("png")) &&
                 settings.setShowSaveResult(false),
             "configure isolated image save destinations");
-    for (const bool custom : {false, true}) {
-        require(settings.setSaveAsFileDialog(custom ? QStringLiteral("snow_shot")
-                                                    : QStringLiteral("system")),
-                "select image save dialog");
-        saveWorkflow(custom, directory);
-        saveWorkflow(custom, directory, false, ScreenshotImageFileFormat::Tiff);
-        shutdownCancelsSave(custom);
+    for (const bool viaSaveAs : {false, true}) {
+        saveWorkflow(directory, false, ScreenshotImageFileFormat::Png, viaSaveAs);
+        saveWorkflow(directory, false, ScreenshotImageFileFormat::Tiff, viaSaveAs);
     }
+    shutdownCancelsSave();
     require(settings.setSaveAsFileDialog(QStringLiteral("snow_shot")) &&
                 settings.setShowSaveResult(true),
             "enable editor save result");
-    saveWorkflow(true, directory, true);
+    saveWorkflow(directory, true);
     require(settings.setShowSaveResult(false), "restore save result before other save tests");
     exportCompletionMayDestroyEditor();
     clipboardPublicationMayDestroyEditor();

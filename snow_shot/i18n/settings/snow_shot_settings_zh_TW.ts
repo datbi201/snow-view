@@ -1617,6 +1617,10 @@
             <translation>錄製螢幕</translation>
         </message>
         <message>
+            <source>Save</source>
+            <translation>儲存</translation>
+        </message>
+        <message>
             <source>Save as file</source>
             <translation>儲存為檔案</translation>
         </message>
@@ -4513,6 +4517,10 @@
         <message>
             <source>Runs when AirDrop confirms sharing</source>
             <translation>在 AirDrop 確認分享成功後執行</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>儲存</translation>
         </message>
         <message>
             <source>Save as file</source>

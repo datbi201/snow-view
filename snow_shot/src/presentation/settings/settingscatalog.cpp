@@ -2792,9 +2792,9 @@ QVector<SettingsItemDefinition> screenshotShortcutItems() {
                           QStringLiteral("scrolling_screenshot"),
                           QT_TRANSLATE_NOOP("SettingsCatalog", "Scrolling screenshot"),
                           []() { return custom_outlined_icons::ScrollingScreenshot(); }),
-        localShortcutItem(SettingsLocalShortcutScope::Screenshot, QStringLiteral("quick_save"),
-                          QT_TRANSLATE_NOOP("SettingsCatalog", "Quick save"),
-                          []() { return custom_outlined_icons::QuickSave(); }),
+        localShortcutItem(SettingsLocalShortcutScope::Screenshot, QStringLiteral("save"),
+                          QT_TRANSLATE_NOOP("SettingsCatalog", "Save"),
+                          []() { return custom_outlined_icons::Save(); }),
         localShortcutItem(SettingsLocalShortcutScope::Screenshot, QStringLiteral("print"),
                           QT_TRANSLATE_NOOP("SettingsCatalog", "Print"),
                           []() { return outlined_icons::Printer(); }),
@@ -2803,7 +2803,7 @@ QVector<SettingsItemDefinition> screenshotShortcutItems() {
                           []() { return adqt::icons::antd::outlined::CloudUpload(); }),
         localShortcutItem(SettingsLocalShortcutScope::Screenshot, QStringLiteral("save_as_file"),
                           QT_TRANSLATE_NOOP("SettingsCatalog", "Save as file"),
-                          []() { return custom_outlined_icons::Save(); }),
+                          []() { return outlined_icons::FileAdd(); }),
         localShortcutItem(SettingsLocalShortcutScope::Screenshot,
                           QStringLiteral("cancel_screenshot"),
                           QT_TRANSLATE_NOOP("SettingsCatalog", "Cancel screenshot"),
@@ -2824,24 +2824,24 @@ QVector<SettingsItemDefinition> screenshotOtherShortcutItems() {
                           []() { return custom_outlined_icons::TableRecognition(); }),
 #endif
 #if SNOW_SHOT_ENABLE_QR_RECOGNITION
-        localShortcutItem(SettingsLocalShortcutScope::Screenshot,
-                          QStringLiteral("qr_code_recognition"),
-                          QT_TRANSLATE_NOOP("SettingsCatalog", "Barcode recognition"),
-                          []() { return custom_outlined_icons::ScanQrcode(); }),
+            localShortcutItem(SettingsLocalShortcutScope::Screenshot,
+                              QStringLiteral("qr_code_recognition"),
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "Barcode recognition"),
+                              []() { return custom_outlined_icons::ScanQrcode(); }),
 #endif
-        localShortcutItem(SettingsLocalShortcutScope::Screenshot,
-                          QStringLiteral("text_recognition"),
-                          QT_TRANSLATE_NOOP("SettingsCatalog", "Text recognition"),
-                          []() { return custom_outlined_icons::TextRecognition(); }),
-        localShortcutItem(SettingsLocalShortcutScope::Screenshot,
-                          QStringLiteral("text_recognition_copy"),
-                          QT_TRANSLATE_NOOP("SettingsCatalog", "Copy after text recognition"),
-                          []() { return outlined_icons::Copy(); }),
+            localShortcutItem(SettingsLocalShortcutScope::Screenshot,
+                              QStringLiteral("text_recognition"),
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "Text recognition"),
+                              []() { return custom_outlined_icons::TextRecognition(); }),
+            localShortcutItem(SettingsLocalShortcutScope::Screenshot,
+                              QStringLiteral("text_recognition_copy"),
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "Copy after text recognition"),
+                              []() { return outlined_icons::Copy(); }),
 #if SNOW_SHOT_ENABLE_TEXT_TRANSLATION
-        localShortcutItem(SettingsLocalShortcutScope::Screenshot,
-                          QStringLiteral("text_translation"),
-                          QT_TRANSLATE_NOOP("SettingsCatalog", "Text translation"),
-                          []() { return custom_outlined_icons::OcrTranslate(); }),
+            localShortcutItem(SettingsLocalShortcutScope::Screenshot,
+                              QStringLiteral("text_translation"),
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "Text translation"),
+                              []() { return custom_outlined_icons::OcrTranslate(); }),
 #endif
     };
 }
@@ -5604,11 +5604,13 @@ QVector<SettingsNavigationNode> builtInNavigation() {
     pinned.id = QStringLiteral("nav.pin-to-screen-management");
     pinned.pageId = QString::fromLatin1(PINNED_PAGE_ID);
     pinned.iconFactory = []() { return custom_outlined_icons::PinToScreenManagement(); };
-    return {globalShortcuts, globalMouse, history, pinned,
+    return {
+        globalShortcuts, globalMouse, history, pinned,
 #if SNOW_SHOT_ENABLE_TEXT_TRANSLATION
             translation,
 #endif
-            settingsGroup,   about};
+            settingsGroup, about
+    };
 }
 
 QString locationText(const SettingsLocation& location) {

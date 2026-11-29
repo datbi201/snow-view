@@ -593,8 +593,8 @@ class ScreenshotToolPalette final : public QWidget,
     void printRequested();
     void airDropRequested();
     void saveRequested();
+    void saveAsRequested();
     void cloudUploadRequested();
-    void quickSaveRequested();
     void scrollingRecognitionModeChanged(ScreenshotScrollingRecognitionMode mode);
     void scrollingSelectionMoveStarted(ScreenshotScrollingRecognitionMode axis,
                                        QPoint globalPosition);
@@ -1051,9 +1051,9 @@ class ScreenshotToolPalette final : public QWidget,
     adqt::widgets::AdButton* m_printButton = nullptr;
     adqt::widgets::AdButton* m_airDropButton = nullptr;
     adqt::widgets::AdButton* m_saveButton = nullptr;
+    adqt::widgets::AdButton* m_saveAsButton = nullptr;
     adqt::widgets::AdButton* m_cloudUploadButton = nullptr;
     bool m_cloudUploadBusy = false;
-    adqt::widgets::AdButton* m_quickSaveButton = nullptr;
     void finishScrollingSelectionMove();
     adqt::widgets::AdButton* m_scrollingMoveHorizontalButton = nullptr;
     adqt::widgets::AdButton* m_scrollingMoveVerticalButton = nullptr;

@@ -193,6 +193,10 @@
             <translation>Apply crop (Enter)</translation>
         </message>
         <message>
+            <source>Apply filter (Enter)</source>
+            <translation>Apply filter (Enter)</translation>
+        </message>
+        <message>
             <source>Aspect ratio</source>
             <translation>Aspect ratio</translation>
         </message>
@@ -203,6 +207,10 @@
         <message>
             <source>Auto enhance</source>
             <translation>Auto enhance</translation>
+        </message>
+        <message>
+            <source>B&amp;W Contrast</source>
+            <translation>B&amp;W Contrast</translation>
         </message>
         <message>
             <source>Brightness</source>
@@ -221,12 +229,32 @@
             <translation>Cancel crop (Esc)</translation>
         </message>
         <message>
+            <source>Cancel filter (Esc)</source>
+            <translation>Cancel filter (Esc)</translation>
+        </message>
+        <message>
+            <source>Choose another app...</source>
+            <translation>Choose another app...</translation>
+        </message>
+        <message>
+            <source>Color filters</source>
+            <translation>Color filters</translation>
+        </message>
+        <message>
             <source>Contrast</source>
             <translation>Contrast</translation>
         </message>
         <message>
             <source>Convert to grayscale</source>
             <translation>Convert to grayscale</translation>
+        </message>
+        <message>
+            <source>Cool</source>
+            <translation>Cool</translation>
+        </message>
+        <message>
+            <source>Could not launch external editor</source>
+            <translation>Could not launch external editor</translation>
         </message>
         <message>
             <source>Could not read the selected image files. Please try again</source>
@@ -241,12 +269,24 @@
             <translation>Crop image (C)</translation>
         </message>
         <message>
+            <source>Edit with</source>
+            <translation>Edit with</translation>
+        </message>
+        <message>
             <source>Empty</source>
             <translation>Empty</translation>
         </message>
         <message>
             <source>Extended canvas fill</source>
             <translation>Extended canvas fill</translation>
+        </message>
+        <message>
+            <source>Fade</source>
+            <translation>Fade</translation>
+        </message>
+        <message>
+            <source>File changed on disk</source>
+            <translation>File changed on disk</translation>
         </message>
         <message>
             <source>Fill extended area with white</source>
@@ -273,16 +313,56 @@
             <translation>Free</translation>
         </message>
         <message>
+            <source>Grayscale</source>
+            <translation>Grayscale</translation>
+        </message>
+        <message>
             <source>Image rotation angle (-180° to +180°, 1° step)</source>
             <translation>Image rotation angle (-180° to +180°, 1° step)</translation>
+        </message>
+        <message>
+            <source>Intensity</source>
+            <translation>Intensity</translation>
+        </message>
+        <message>
+            <source>Keep current edits</source>
+            <translation>Keep current edits</translation>
         </message>
         <message>
             <source>Leave extended area transparent</source>
             <translation>Leave extended area transparent</translation>
         </message>
         <message>
+            <source>Negative</source>
+            <translation>Negative</translation>
+        </message>
+        <message>
+            <source>Nostalgia</source>
+            <translation>Nostalgia</translation>
+        </message>
+        <message>
+            <source>Open original</source>
+            <translation>Open original</translation>
+        </message>
+        <message>
             <source>Original</source>
             <translation>Original</translation>
+        </message>
+        <message>
+            <source>Paint</source>
+            <translation>Paint</translation>
+        </message>
+        <message>
+            <source>PhotoCraft</source>
+            <translation>PhotoCraft</translation>
+        </message>
+        <message>
+            <source>Photoshop</source>
+            <translation>Photoshop</translation>
+        </message>
+        <message>
+            <source>Reload</source>
+            <translation>Reload</translation>
         </message>
         <message>
             <source>Reset</source>
@@ -309,68 +389,24 @@
             <translation>Saturation</translation>
         </message>
         <message>
-            <source>Sharpen</source>
-            <translation>Sharpen</translation>
+            <source>Save and open</source>
+            <translation>Save and open</translation>
         </message>
         <message>
-            <source>Apply filter (Enter)</source>
-            <translation>Apply filter (Enter)</translation>
-        </message>
-        <message>
-            <source>B&amp;W Contrast</source>
-            <translation>B&amp;W Contrast</translation>
-        </message>
-        <message>
-            <source>Cancel filter (Esc)</source>
-            <translation>Cancel filter (Esc)</translation>
-        </message>
-        <message>
-            <source>Color filters</source>
-            <translation>Color filters</translation>
-        </message>
-        <message>
-            <source>Cool</source>
-            <translation>Cool</translation>
-        </message>
-        <message>
-            <source>Fade</source>
-            <translation>Fade</translation>
-        </message>
-        <message>
-            <source>Grayscale</source>
-            <translation>Grayscale</translation>
-        </message>
-        <message>
-            <source>Intensity</source>
-            <translation>Intensity</translation>
-        </message>
-        <message>
-            <source>Negative</source>
-            <translation>Negative</translation>
-        </message>
-        <message>
-            <source>Nostalgia</source>
-            <translation>Nostalgia</translation>
+            <source>Save changes before opening?</source>
+            <translation>Save changes before opening?</translation>
         </message>
         <message>
             <source>Sepia</source>
             <translation>Sepia</translation>
         </message>
         <message>
+            <source>Sharpen</source>
+            <translation>Sharpen</translation>
+        </message>
+        <message>
             <source>Snow Shot</source>
             <translation>Snow Shot</translation>
-        </message>
-        <message>
-            <source>Vintage</source>
-            <translation>Vintage</translation>
-        </message>
-        <message>
-            <source>Vivid</source>
-            <translation>Vivid</translation>
-        </message>
-        <message>
-            <source>Warm</source>
-            <translation>Warm</translation>
         </message>
         <message>
             <source>Swap ratio</source>
@@ -397,12 +433,32 @@
             <translation>The image could not be loaded</translation>
         </message>
         <message>
+            <source>The image file was modified by another application. Reload it from disk and discard your unsaved changes?</source>
+            <translation>The image file was modified by another application. Reload it from disk and discard your unsaved changes?</translation>
+        </message>
+        <message>
             <source>The image is too large or there is not enough memory to load it</source>
             <translation>The image is too large or there is not enough memory to load it</translation>
         </message>
         <message>
             <source>This action applies to the flattened image. Existing annotations will be merged into the image and can still be undone back to editable layers within the next 10 commands.</source>
             <translation>This action applies to the flattened image. Existing annotations will be merged into the image and can still be undone back to editable layers within the next 10 commands.</translation>
+        </message>
+        <message>
+            <source>This image has unsaved changes. Save the file before opening it in the external editor?</source>
+            <translation>This image has unsaved changes. Save the file before opening it in the external editor?</translation>
+        </message>
+        <message>
+            <source>Vintage</source>
+            <translation>Vintage</translation>
+        </message>
+        <message>
+            <source>Vivid</source>
+            <translation>Vivid</translation>
+        </message>
+        <message>
+            <source>Warm</source>
+            <translation>Warm</translation>
         </message>
         <message>
             <source>White</source>
