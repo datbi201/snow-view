@@ -1,3 +1,34 @@
+# SnowView
+
+SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://github.com/mg-chao/snow-shot) do [mg-chao](https://github.com/mg-chao) phát triển. Bản dưới đây là **SnowView 1.6.5-0.3**, dựa trên [Snow Shot v1.6.5](https://github.com/mg-chao/snow-shot/releases/tag/v1.6.5_snow-shot).
+
+[Mã nguồn SnowView 1.6.5-0.3](https://github.com/datbi201/snow-view/tree/1.6.5-0.3) · [So sánh với Snow Shot v1.6.5](https://github.com/datbi201/snow-view/compare/v1.6.5_snow-shot...1.6.5-0.3) · [Tài liệu Snow Shot gốc](#snow-shot)
+
+## SnowView thay đổi gì so với Snow Shot v1.6.5?
+
+- **Mở tệp trực tiếp trong cửa sổ xem và chỉnh ảnh.** Trên Windows, lệnh `--view-with-snow-shot` mở ảnh với filmstrip bên dưới để chuyển giữa các tệp trong cùng thư mục. Dòng thông tin hiển thị tên, kích thước, dung lượng và vị trí ảnh trong danh sách.
+- **Thanh công cụ ảnh riêng.** Có lật ngang, lật dọc, xoay, crop, chỉnh ảnh, Auto Enhance, bộ lọc, Fit và 1:1. Thanh công cụ ảnh có nút lớn hơn. Cả thanh công cụ ảnh và thanh chú thích đều có thể kéo và bám vào bốn cạnh cửa sổ.
+- **Crop & Straighten trong bảng bên phải.** Chọn tỷ lệ tự do, gốc, 1:1, 4:3, 16:9 hoặc 3:2. Khi chỉnh góc theo bước 1°, ảnh xoay phía sau khung crop giữ thẳng. Khung có thể vượt ra ngoài mép ảnh, với ba cách điền phần mở rộng là **Auto**, **White** và **Empty**.
+- **Xác nhận khi gộp chú thích.** Khi ảnh đã có chú thích, Crop, Rotate và Flip hỏi trước khi gộp chú thích vào ảnh. Có thể dùng Undo để trở lại các lớp chú thích chỉnh sửa được trong phạm vi 10 lệnh tiếp theo.
+- **Chỉnh màu với xem trước trực tiếp.** Có chỉnh độ sáng, tương phản, bão hòa, độ nét, Auto Enhance và 10 bộ lọc màu với thanh cường độ. Điều chỉnh màu áp dụng lên lớp ảnh nền để các chú thích vẫn chỉnh sửa được.
+- **Save As theo ảnh đang mở.** Hộp thoại lưu bắt đầu tại thư mục của tệp ảnh hiện tại và điền sẵn tên tệp.
+
+## Ảnh minh họa
+
+### Xác nhận gộp chú thích
+
+![Hộp thoại Flatten annotations với nút Cancel và Flatten and continue, phía dưới là filmstrip và thông tin ảnh](docs/imgs/snowview/flatten-annotations.png)
+
+### Crop & Straighten
+
+![Khung crop giữ thẳng trên ảnh đang xoay 14 độ, cạnh bảng tỷ lệ và lựa chọn nền mở rộng](docs/imgs/snowview/crop-and-straighten.png)
+
+### Bộ lọc màu
+
+![Bảng Color filters với 10 bộ lọc, Sepia đang được xem trước và thanh Intensity ở 100 phần trăm](docs/imgs/snowview/color-filters.png)
+
+---
+
 <div align="center">
   <a href="https://snowshot.top">
     <img src="docs/imgs/app-icon.png" width="112" height="112" alt="Snow Shot logo">
