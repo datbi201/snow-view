@@ -1,6 +1,6 @@
 # SnowView
 
-SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://github.com/mg-chao/snow-shot) do [mg-chao](https://github.com/mg-chao) phát triển. Bản dưới đây là **SnowView 1.6.5-0.3**, dựa trên [Snow Shot v1.6.5](https://github.com/mg-chao/snow-shot/releases/tag/v1.6.5_snow-shot).
+SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://github.com/mg-chao/snow-shot) do [mg-chao](https://github.com/mg-chao) phát triển. Phần dưới đây mô tả các thay đổi đến **SnowView 1.6.5-0.3** và giới thiệu tính năng mới trong **1.6.5-0.4**, đều dựa trên [Snow Shot v1.6.5](https://github.com/mg-chao/snow-shot/releases/tag/v1.6.5_snow-shot).
 
 [Mã nguồn SnowView 1.6.5-0.3](https://github.com/datbi201/snow-view/tree/1.6.5-0.3) · [So sánh với Snow Shot v1.6.5](https://github.com/datbi201/snow-view/compare/v1.6.5_snow-shot...1.6.5-0.3) · [Tài liệu Snow Shot gốc](#snow-shot)
 
@@ -12,6 +12,10 @@ SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://gith
 - **Xác nhận khi gộp chú thích.** Khi ảnh đã có chú thích, Crop, Rotate và Flip hỏi trước khi gộp chú thích vào ảnh. Có thể dùng Undo để trở lại các lớp chú thích chỉnh sửa được trong phạm vi 10 lệnh tiếp theo.
 - **Chỉnh màu với xem trước trực tiếp.** Có chỉnh độ sáng, tương phản, bão hòa, độ nét, Auto Enhance và 10 bộ lọc màu với thanh cường độ. Điều chỉnh màu áp dụng lên lớp ảnh nền để các chú thích vẫn chỉnh sửa được.
 - **Save As theo ảnh đang mở.** Hộp thoại lưu bắt đầu tại thư mục của tệp ảnh hiện tại và điền sẵn tên tệp.
+
+### Mới trong SnowView 1.6.5-0.4
+
+- **Chỉnh sửa bằng ứng dụng bên ngoài.** Trên Windows, mở menu **Edit with** (biểu tượng bút chì) ở cuối thanh công cụ ảnh để mở ảnh đang xem bằng **Paint**, **PhotoCraft** hoặc một ứng dụng khác qua **Choose another app…**. Nếu ảnh có thay đổi chưa lưu, SnowView cho phép lưu rồi mở, mở ảnh gốc hoặc hủy.
 
 ## Ảnh minh họa
 
@@ -26,6 +30,10 @@ SnowView mở rộng trình xem và chỉnh ảnh của [Snow Shot](https://gith
 ### Bộ lọc màu
 
 ![Bảng Color filters với 10 bộ lọc, Sepia đang được xem trước và thanh Intensity ở 100 phần trăm](docs/imgs/snowview/color-filters.png)
+
+### Chỉnh sửa bằng ứng dụng bên ngoài
+
+![Menu Edit with trên thanh công cụ SnowView hiển thị Paint, PhotoCraft và Choose another app](docs/imgs/snowview/edit-with-external-app.png)
 
 ---
 
