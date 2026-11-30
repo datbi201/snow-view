@@ -157,16 +157,264 @@
     <context>
         <name>ImageEditingWindow</name>
         <message>
+            <source>%1 of %2</source>
+            <translation>%1 of %2</translation>
+        </message>
+        <message>
             <source>%1 px</source>
             <translation>%1 px</translation>
+        </message>
+        <message>
+            <source>Adjust brightness, contrast, saturation and sharpness</source>
+            <translation>Adjust brightness, contrast, saturation and sharpness</translation>
+        </message>
+        <message>
+            <source>Adjust image</source>
+            <translation>Adjust image</translation>
         </message>
         <message>
             <source>Allow Snow Shot to access Finder in System Settings &gt; Privacy &amp; Security &gt; Automation, then try again</source>
             <translation>Allow Snow Shot to access Finder in System Settings &gt; Privacy &amp; Security &gt; Automation, then try again</translation>
         </message>
         <message>
+            <source>Angle (1° step)</source>
+            <translation>Angle (1° step)</translation>
+        </message>
+        <message>
+            <source>Apply</source>
+            <translation>Apply</translation>
+        </message>
+        <message>
+            <source>Apply adjust (Enter)</source>
+            <translation>Apply adjust (Enter)</translation>
+        </message>
+        <message>
+            <source>Apply crop (Enter)</source>
+            <translation>Apply crop (Enter)</translation>
+        </message>
+        <message>
+            <source>Apply filter (Enter)</source>
+            <translation>Apply filter (Enter)</translation>
+        </message>
+        <message>
+            <source>Aspect ratio</source>
+            <translation>Aspect ratio</translation>
+        </message>
+        <message>
+            <source>Auto</source>
+            <translation>Auto</translation>
+        </message>
+        <message>
+            <source>Auto enhance</source>
+            <translation>Auto enhance</translation>
+        </message>
+        <message>
+            <source>B&amp;W Contrast</source>
+            <translation>B&amp;W Contrast</translation>
+        </message>
+        <message>
+            <source>Brightness</source>
+            <translation>Brightness</translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>Cancel adjust (Esc)</source>
+            <translation>Cancel adjust (Esc)</translation>
+        </message>
+        <message>
+            <source>Cancel crop (Esc)</source>
+            <translation>Cancel crop (Esc)</translation>
+        </message>
+        <message>
+            <source>Cancel filter (Esc)</source>
+            <translation>Cancel filter (Esc)</translation>
+        </message>
+        <message>
+            <source>Choose another app...</source>
+            <translation>Choose another app...</translation>
+        </message>
+        <message>
+            <source>Color filters</source>
+            <translation>Color filters</translation>
+        </message>
+        <message>
+            <source>Contrast</source>
+            <translation>Contrast</translation>
+        </message>
+        <message>
+            <source>Convert to grayscale</source>
+            <translation>Convert to grayscale</translation>
+        </message>
+        <message>
+            <source>Cool</source>
+            <translation>Cool</translation>
+        </message>
+        <message>
+            <source>Could not launch external editor</source>
+            <translation>Could not launch external editor</translation>
+        </message>
+        <message>
             <source>Could not read the selected image files. Please try again</source>
             <translation>Could not read the selected image files. Please try again</translation>
+        </message>
+        <message>
+            <source>Crop &amp; Straighten</source>
+            <translation>Crop &amp; Straighten</translation>
+        </message>
+        <message>
+            <source>Crop image (C)</source>
+            <translation>Crop image (C)</translation>
+        </message>
+        <message>
+            <source>Edit with</source>
+            <translation>Edit with</translation>
+        </message>
+        <message>
+            <source>Empty</source>
+            <translation>Empty</translation>
+        </message>
+        <message>
+            <source>Extended canvas fill</source>
+            <translation>Extended canvas fill</translation>
+        </message>
+        <message>
+            <source>Fade</source>
+            <translation>Fade</translation>
+        </message>
+        <message>
+            <source>File changed on disk</source>
+            <translation>File changed on disk</translation>
+        </message>
+        <message>
+            <source>Fill extended area with white</source>
+            <translation>Fill extended area with white</translation>
+        </message>
+        <message>
+            <source>Flatten and continue</source>
+            <translation>Flatten and continue</translation>
+        </message>
+        <message>
+            <source>Flatten annotations?</source>
+            <translation>Flatten annotations?</translation>
+        </message>
+        <message>
+            <source>Flip horizontally</source>
+            <translation>Flip horizontally</translation>
+        </message>
+        <message>
+            <source>Flip vertically</source>
+            <translation>Flip vertically</translation>
+        </message>
+        <message>
+            <source>Free</source>
+            <translation>Free</translation>
+        </message>
+        <message>
+            <source>Grayscale</source>
+            <translation>Grayscale</translation>
+        </message>
+        <message>
+            <source>Image rotation angle (-180° to +180°, 1° step)</source>
+            <translation>Image rotation angle (-180° to +180°, 1° step)</translation>
+        </message>
+        <message>
+            <source>Intensity</source>
+            <translation>Intensity</translation>
+        </message>
+        <message>
+            <source>Keep current edits</source>
+            <translation>Keep current edits</translation>
+        </message>
+        <message>
+            <source>Leave extended area transparent</source>
+            <translation>Leave extended area transparent</translation>
+        </message>
+        <message>
+            <source>Negative</source>
+            <translation>Negative</translation>
+        </message>
+        <message>
+            <source>Nostalgia</source>
+            <translation>Nostalgia</translation>
+        </message>
+        <message>
+            <source>Open original</source>
+            <translation>Open original</translation>
+        </message>
+        <message>
+            <source>Original</source>
+            <translation>Original</translation>
+        </message>
+        <message>
+            <source>Paint</source>
+            <translation>Paint</translation>
+        </message>
+        <message>
+            <source>PhotoCraft</source>
+            <translation>PhotoCraft</translation>
+        </message>
+        <message>
+            <source>Photoshop</source>
+            <translation>Photoshop</translation>
+        </message>
+        <message>
+            <source>Reload</source>
+            <translation>Reload</translation>
+        </message>
+        <message>
+            <source>Reset</source>
+            <translation>Reset</translation>
+        </message>
+        <message>
+            <source>Reset crop box</source>
+            <translation>Reset crop box</translation>
+        </message>
+        <message>
+            <source>Rotate clockwise</source>
+            <translation>Rotate clockwise</translation>
+        </message>
+        <message>
+            <source>Rotate counterclockwise</source>
+            <translation>Rotate counterclockwise</translation>
+        </message>
+        <message>
+            <source>Rotate image under crop frame (-45° to +45°, 1° step)</source>
+            <translation>Rotate image under crop frame (-45° to +45°, 1° step)</translation>
+        </message>
+        <message>
+            <source>Saturation</source>
+            <translation>Saturation</translation>
+        </message>
+        <message>
+            <source>Save and open</source>
+            <translation>Save and open</translation>
+        </message>
+        <message>
+            <source>Save changes before opening?</source>
+            <translation>Save changes before opening?</translation>
+        </message>
+        <message>
+            <source>Sepia</source>
+            <translation>Sepia</translation>
+        </message>
+        <message>
+            <source>Sharpen</source>
+            <translation>Sharpen</translation>
+        </message>
+        <message>
+            <source>Snow Shot</source>
+            <translation>Snow Shot</translation>
+        </message>
+        <message>
+            <source>Swap ratio</source>
+            <translation>Swap ratio</translation>
+        </message>
+        <message>
+            <source>Swap width and height ratio</source>
+            <translation>Swap width and height ratio</translation>
         </message>
         <message>
             <source>The editing content could not be prepared for export</source>
@@ -185,8 +433,40 @@
             <translation>The image could not be loaded</translation>
         </message>
         <message>
+            <source>The image file was modified by another application. Reload it from disk and discard your unsaved changes?</source>
+            <translation>The image file was modified by another application. Reload it from disk and discard your unsaved changes?</translation>
+        </message>
+        <message>
             <source>The image is too large or there is not enough memory to load it</source>
             <translation>The image is too large or there is not enough memory to load it</translation>
+        </message>
+        <message>
+            <source>This action applies to the flattened image. Existing annotations will be merged into the image and can still be undone back to editable layers within the next 10 commands.</source>
+            <translation>This action applies to the flattened image. Existing annotations will be merged into the image and can still be undone back to editable layers within the next 10 commands.</translation>
+        </message>
+        <message>
+            <source>This image has unsaved changes. Save the file before opening it in the external editor?</source>
+            <translation>This image has unsaved changes. Save the file before opening it in the external editor?</translation>
+        </message>
+        <message>
+            <source>Vintage</source>
+            <translation>Vintage</translation>
+        </message>
+        <message>
+            <source>Vivid</source>
+            <translation>Vivid</translation>
+        </message>
+        <message>
+            <source>Warm</source>
+            <translation>Warm</translation>
+        </message>
+        <message>
+            <source>White</source>
+            <translation>White</translation>
+        </message>
+        <message>
+            <source>White for JPEG/BMP, transparent for PNG</source>
+            <translation>White for JPEG/BMP, transparent for PNG</translation>
         </message>
     </context>
     <context>

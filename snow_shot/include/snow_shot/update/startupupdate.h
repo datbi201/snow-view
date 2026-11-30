@@ -18,7 +18,8 @@ namespace snow_shot::update {
 [[nodiscard]] QStringList startupUpdateShellArguments(bool foregroundRequested,
                                                       const QStringList& fileArguments);
 [[nodiscard]] QStringList startupUpdateRelaunchArguments(bool foregroundRequested = false,
-                                                         const QStringList& imagePaths = {});
+                                                         const QStringList& imagePaths = {},
+                                                         const QStringList& viewImagePaths = {});
 
 enum class StartupUpdateResult { ContinueStartup, ExitForUpdate };
 

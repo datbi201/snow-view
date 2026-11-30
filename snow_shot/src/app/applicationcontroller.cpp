@@ -1085,13 +1085,35 @@ class ApplicationController::Impl {
                 ready)
                 ready();
         };
+        // SnowView: viewer launches open one image editing window (with its folder filmstrip)
+        // instead of a pinned window. Consecutive operands share a window, as in 1.6.5-0.4.
+        QStringList plainViews;
+        auto dispatchViews = [&](QStringList paths) {
+            if (paths.isEmpty())
+                return;
+            auto ready = completion.take();
+            if (!actionGate.dispatch([this, paths = std::move(paths), ready]() mutable {
+                    ensureImageEditingWindowCoordinator().presentFiles(paths);
+                    if (ready)
+                        ready();
+                }) &&
+                ready)
+                ready();
+        };
         for (qsizetype i = 0; i + 1 < arguments.size(); i += 2) {
             const auto operand = arguments.at(i + 1);
             if (arguments.at(i) == u"--edit-with-snow-shot") {
+                dispatchViews(std::exchange(plainViews, {}));
                 plainPins.append(operand);
                 continue;
             }
+            if (arguments.at(i) == u"--view-with-snow-shot") {
+                dispatch(ShellAction::Pin, std::exchange(plainPins, {}));
+                plainViews.append(operand);
+                continue;
+            }
             dispatch(ShellAction::Pin, std::exchange(plainPins, {}));
+            dispatchViews(std::exchange(plainViews, {}));
             const auto directory = platform::windows::shellBatchDirectory(
                 edition::isMini, distribution::isStoreManaged());
             if (directory.empty())
@@ -1123,6 +1145,7 @@ class ApplicationController::Impl {
             dispatch(action, std::move(paths));
         }
         dispatch(ShellAction::Pin, std::move(plainPins));
+        dispatchViews(std::move(plainViews));
     }
 
     void preserveShellLaunchForUpdate(const ShellLaunchCoordinator::Request& request) {

@@ -157,16 +157,264 @@
     <context>
         <name>ImageEditingWindow</name>
         <message>
+            <source>%1 of %2</source>
+            <translation>%1 / %2</translation>
+        </message>
+        <message>
             <source>%1 px</source>
             <translation>%1 像素</translation>
+        </message>
+        <message>
+            <source>Adjust brightness, contrast, saturation and sharpness</source>
+            <translation>調整亮度、對比度、飽和度和銳利度</translation>
+        </message>
+        <message>
+            <source>Adjust image</source>
+            <translation>調整影像</translation>
         </message>
         <message>
             <source>Allow Snow Shot to access Finder in System Settings &gt; Privacy &amp; Security &gt; Automation, then try again</source>
             <translation>請在「系統設定 &gt; 隱私權與安全性 &gt; 自動化」中允許 Snow Shot 存取 Finder，然後再試一次</translation>
         </message>
         <message>
+            <source>Angle (1° step)</source>
+            <translation>角度（1° 步進）</translation>
+        </message>
+        <message>
+            <source>Apply</source>
+            <translation>套用</translation>
+        </message>
+        <message>
+            <source>Apply adjust (Enter)</source>
+            <translation>套用調整 (Enter)</translation>
+        </message>
+        <message>
+            <source>Apply crop (Enter)</source>
+            <translation>套用裁切 (Enter)</translation>
+        </message>
+        <message>
+            <source>Apply filter (Enter)</source>
+            <translation>套用濾鏡 (Enter)</translation>
+        </message>
+        <message>
+            <source>Aspect ratio</source>
+            <translation>寬高比</translation>
+        </message>
+        <message>
+            <source>Auto</source>
+            <translation>自動</translation>
+        </message>
+        <message>
+            <source>Auto enhance</source>
+            <translation>自動增強</translation>
+        </message>
+        <message>
+            <source>B&amp;W Contrast</source>
+            <translation>高對比黑白</translation>
+        </message>
+        <message>
+            <source>Brightness</source>
+            <translation>亮度</translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>取消</translation>
+        </message>
+        <message>
+            <source>Cancel adjust (Esc)</source>
+            <translation>取消調整 (Esc)</translation>
+        </message>
+        <message>
+            <source>Cancel crop (Esc)</source>
+            <translation>取消裁切 (Esc)</translation>
+        </message>
+        <message>
+            <source>Cancel filter (Esc)</source>
+            <translation>取消濾鏡 (Esc)</translation>
+        </message>
+        <message>
+            <source>Choose another app...</source>
+            <translation>選擇其他應用程式...</translation>
+        </message>
+        <message>
+            <source>Color filters</source>
+            <translation>色彩濾鏡</translation>
+        </message>
+        <message>
+            <source>Contrast</source>
+            <translation>對比度</translation>
+        </message>
+        <message>
+            <source>Convert to grayscale</source>
+            <translation>轉換為灰階</translation>
+        </message>
+        <message>
+            <source>Cool</source>
+            <translation>冷色</translation>
+        </message>
+        <message>
+            <source>Could not launch external editor</source>
+            <translation>無法啟動外部編輯器</translation>
+        </message>
+        <message>
             <source>Could not read the selected image files. Please try again</source>
             <translation>無法讀取選取的影像檔案，請重試</translation>
+        </message>
+        <message>
+            <source>Crop &amp; Straighten</source>
+            <translation>裁切與拉直</translation>
+        </message>
+        <message>
+            <source>Crop image (C)</source>
+            <translation>裁切影像 (C)</translation>
+        </message>
+        <message>
+            <source>Edit with</source>
+            <translation>使用外部程式編輯</translation>
+        </message>
+        <message>
+            <source>Empty</source>
+            <translation>透明</translation>
+        </message>
+        <message>
+            <source>Extended canvas fill</source>
+            <translation>擴展畫布填滿</translation>
+        </message>
+        <message>
+            <source>Fade</source>
+            <translation>褪色</translation>
+        </message>
+        <message>
+            <source>File changed on disk</source>
+            <translation>磁碟上的檔案已變更</translation>
+        </message>
+        <message>
+            <source>Fill extended area with white</source>
+            <translation>以白色填滿擴展區域</translation>
+        </message>
+        <message>
+            <source>Flatten and continue</source>
+            <translation>合併並繼續</translation>
+        </message>
+        <message>
+            <source>Flatten annotations?</source>
+            <translation>是否合併標註？</translation>
+        </message>
+        <message>
+            <source>Flip horizontally</source>
+            <translation>水平翻轉</translation>
+        </message>
+        <message>
+            <source>Flip vertically</source>
+            <translation>垂直翻轉</translation>
+        </message>
+        <message>
+            <source>Free</source>
+            <translation>自由</translation>
+        </message>
+        <message>
+            <source>Grayscale</source>
+            <translation>灰階</translation>
+        </message>
+        <message>
+            <source>Image rotation angle (-180° to +180°, 1° step)</source>
+            <translation>影像旋轉角度（-180° 至 +180°，步長 1°）</translation>
+        </message>
+        <message>
+            <source>Intensity</source>
+            <translation>強度</translation>
+        </message>
+        <message>
+            <source>Keep current edits</source>
+            <translation>保留目前編輯</translation>
+        </message>
+        <message>
+            <source>Leave extended area transparent</source>
+            <translation>保留擴展區域透明</translation>
+        </message>
+        <message>
+            <source>Negative</source>
+            <translation>負片</translation>
+        </message>
+        <message>
+            <source>Nostalgia</source>
+            <translation>懷舊</translation>
+        </message>
+        <message>
+            <source>Open original</source>
+            <translation>開啟原檔案</translation>
+        </message>
+        <message>
+            <source>Original</source>
+            <translation>原始比例</translation>
+        </message>
+        <message>
+            <source>Paint</source>
+            <translation>小畫家</translation>
+        </message>
+        <message>
+            <source>PhotoCraft</source>
+            <translation>PhotoCraft</translation>
+        </message>
+        <message>
+            <source>Photoshop</source>
+            <translation>Photoshop</translation>
+        </message>
+        <message>
+            <source>Reload</source>
+            <translation>重新載入</translation>
+        </message>
+        <message>
+            <source>Reset</source>
+            <translation>重設</translation>
+        </message>
+        <message>
+            <source>Reset crop box</source>
+            <translation>重設裁切框</translation>
+        </message>
+        <message>
+            <source>Rotate clockwise</source>
+            <translation>順時針旋轉</translation>
+        </message>
+        <message>
+            <source>Rotate counterclockwise</source>
+            <translation>逆時針旋轉</translation>
+        </message>
+        <message>
+            <source>Rotate image under crop frame (-45° to +45°, 1° step)</source>
+            <translation>在裁切框下旋轉影像（-45° 至 +45°，步長 1°）</translation>
+        </message>
+        <message>
+            <source>Saturation</source>
+            <translation>飽和度</translation>
+        </message>
+        <message>
+            <source>Save and open</source>
+            <translation>儲存並開啟</translation>
+        </message>
+        <message>
+            <source>Save changes before opening?</source>
+            <translation>開啟前是否儲存變更？</translation>
+        </message>
+        <message>
+            <source>Sepia</source>
+            <translation>復古褐色</translation>
+        </message>
+        <message>
+            <source>Sharpen</source>
+            <translation>銳化</translation>
+        </message>
+        <message>
+            <source>Snow Shot</source>
+            <translation>Snow Shot</translation>
+        </message>
+        <message>
+            <source>Swap ratio</source>
+            <translation>交換比例</translation>
+        </message>
+        <message>
+            <source>Swap width and height ratio</source>
+            <translation>交換寬高比例</translation>
         </message>
         <message>
             <source>The editing content could not be prepared for export</source>
@@ -185,8 +433,40 @@
             <translation>無法載入影像</translation>
         </message>
         <message>
+            <source>The image file was modified by another application. Reload it from disk and discard your unsaved changes?</source>
+            <translation>圖片檔案已被其他應用程式修改。是否從磁碟重新載入並捨棄未儲存的變更？</translation>
+        </message>
+        <message>
             <source>The image is too large or there is not enough memory to load it</source>
             <translation>影像過大，或記憶體不足，無法載入</translation>
+        </message>
+        <message>
+            <source>This action applies to the flattened image. Existing annotations will be merged into the image and can still be undone back to editable layers within the next 10 commands.</source>
+            <translation>此操作將套用於合併後的影像。現有標註將合併至影像中，並在接下來的 10 步操作內仍可復原為可編輯圖層。</translation>
+        </message>
+        <message>
+            <source>This image has unsaved changes. Save the file before opening it in the external editor?</source>
+            <translation>目前圖片有未儲存的變更。是否在外部編輯器中開啟前先儲存檔案？</translation>
+        </message>
+        <message>
+            <source>Vintage</source>
+            <translation>底片</translation>
+        </message>
+        <message>
+            <source>Vivid</source>
+            <translation>鮮豔</translation>
+        </message>
+        <message>
+            <source>Warm</source>
+            <translation>暖色</translation>
+        </message>
+        <message>
+            <source>White</source>
+            <translation>白色</translation>
+        </message>
+        <message>
+            <source>White for JPEG/BMP, transparent for PNG</source>
+            <translation>JPEG/BMP 使用白色，PNG 保留透明</translation>
         </message>
     </context>
     <context>

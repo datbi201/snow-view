@@ -1636,6 +1636,10 @@
             <translation>Record screen</translation>
         </message>
         <message>
+            <source>Save</source>
+            <translation>Save</translation>
+        </message>
+        <message>
             <source>Save as file</source>
             <translation>Save as file</translation>
         </message>
@@ -4548,6 +4552,10 @@
         <message>
             <source>Runs when AirDrop confirms sharing</source>
             <translation>Runs when AirDrop confirms sharing</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>Save</translation>
         </message>
         <message>
             <source>Save as file</source>

@@ -483,11 +483,11 @@ QString actionToolShortcutId(const QString& itemId) {
     if (itemId == QStringLiteral("print")) {
         return QStringLiteral("print");
     }
+    if (itemId == QStringLiteral("save")) {
+        return QStringLiteral("save");
+    }
     if (itemId == QStringLiteral("save-as-file")) {
         return QStringLiteral("save_as_file");
-    }
-    if (itemId == QStringLiteral("quick-save")) {
-        return QStringLiteral("quick_save");
     }
     if (itemId == QStringLiteral("copy")) {
         return QStringLiteral("copy_to_clipboard");
@@ -5768,11 +5768,11 @@ ScreenshotToolPalette::actionToolSourceButton(const QString& itemId) const {
     if (itemId == QStringLiteral("print")) {
         return m_printButton;
     }
-    if (itemId == QStringLiteral("save-as-file")) {
+    if (itemId == QStringLiteral("save")) {
         return m_saveButton;
     }
-    if (itemId == QStringLiteral("quick-save")) {
-        return m_quickSaveButton;
+    if (itemId == QStringLiteral("save-as-file")) {
+        return m_saveAsButton;
     }
     if (itemId == QStringLiteral("copy")) {
         return m_copyButton;
@@ -5887,8 +5887,8 @@ bool ScreenshotToolPalette::activateActionTool(const QString& itemId, bool toggl
         return activateToolFromToolbar(Tool::Html, toggleVisibleButton);
     } else if (itemId == QStringLiteral("scrolling-screenshot")) {
         return activateToolFromToolbar(Tool::ScrollingScreenshot, toggleVisibleButton);
-    } else if (itemId == QStringLiteral("quick-save")) {
-        emit quickSaveRequested();
+    } else if (itemId == QStringLiteral("save")) {
+        emit saveRequested();
     } else if (itemId == QStringLiteral("airdrop")) {
         emit airDropRequested();
     } else if (itemId == QStringLiteral("print")) {
@@ -5896,7 +5896,7 @@ bool ScreenshotToolPalette::activateActionTool(const QString& itemId, bool toggl
     } else if (itemId == QStringLiteral("upload-to-cloud")) {
         emit cloudUploadRequested();
     } else if (itemId == QStringLiteral("save-as-file")) {
-        emit saveRequested();
+        emit saveAsRequested();
     } else if (itemId == QStringLiteral("copy")) {
         emit copyRequested();
     } else if (itemId == QStringLiteral("confirm")) {
@@ -6420,7 +6420,7 @@ void ScreenshotToolPalette::applyMainToolbarLayout(bool notify) {
         m_printButton,
         m_airDropButton,
         m_saveButton,
-        m_quickSaveButton,
+        m_saveAsButton,
         configurableResultActions ? m_copyButton : nullptr,
         configurableCancel ? m_cancelButton : nullptr,
         configurableConfirm ? m_confirmButton : nullptr,
@@ -6461,8 +6461,8 @@ void ScreenshotToolPalette::applyMainToolbarLayout(bool notify) {
             position, [this, configurableResultActions](const QString& itemId) {
                 return toolbar_layout::actionDescriptor(itemId) != nullptr &&
                        !(m_options.saveButtonWithResultActions && !configurableResultActions &&
-                         (itemId == QStringLiteral("save-as-file") ||
-                          itemId == QStringLiteral("quick-save"))) &&
+                         (itemId == QStringLiteral("save") ||
+                          itemId == QStringLiteral("save-as-file"))) &&
                        actionToolAvailable(itemId);
             });
         const QStringList& availableItemIds = stack.itemIds;
@@ -6500,9 +6500,11 @@ void ScreenshotToolPalette::applyMainToolbarLayout(bool notify) {
     QVector<QWidget*> resultActions{
         configurableCancel ? nullptr : m_cancelButton,
         m_options.saveButtonWithResultActions && !configurableResultActions
+            ? createActionToolGroup({QStringLiteral("save")})
+            : nullptr,
+        m_options.saveButtonWithResultActions && !configurableResultActions
             ? createActionToolGroup({QStringLiteral("upload-to-cloud"), QStringLiteral("airdrop"),
-                                     QStringLiteral("print"), QStringLiteral("quick-save"),
-                                     QStringLiteral("save-as-file")})
+                                     QStringLiteral("print"), QStringLiteral("save-as-file")})
             : nullptr,
         configurableResultActions ? nullptr : m_copyButton,
         configurableConfirm ? nullptr : m_confirmButton,
@@ -7003,13 +7005,13 @@ bool ScreenshotToolPalette::addMainSecondaryButtons(const Options& options, QBox
         m_printButton->hide();
         connect(m_printButton, &adqt::widgets::AdButton::clicked, this,
                 [this]() { activateActionTool(QStringLiteral("print")); });
-        m_quickSaveButton = addActionButton("Quick save", custom_outlined_icons::QuickSave());
-        applyScreenshotShortcutTooltip(m_quickSaveButton, QStringLiteral("Quick save"),
-                                       QStringLiteral("quick_save"));
-        m_quickSaveButton->setObjectName(QStringLiteral("screenshotQuickSaveButton"));
-        m_quickSaveButton->hide();
-        connect(m_quickSaveButton, &adqt::widgets::AdButton::clicked, this,
-                [this]() { activateActionTool(QStringLiteral("quick-save")); });
+        m_saveButton = addActionButton("Save", custom_outlined_icons::Save());
+        applyScreenshotShortcutTooltip(m_saveButton, QStringLiteral("Save"),
+                                       QStringLiteral("save"));
+        m_saveButton->setObjectName(QStringLiteral("screenshotSaveButton"));
+        m_saveButton->hide();
+        connect(m_saveButton, &adqt::widgets::AdButton::clicked, this,
+                [this]() { activateActionTool(QStringLiteral("save")); });
         m_cloudUploadButton =
             addActionButton(QT_TRANSLATE_NOOP("ScreenshotToolPalette", "Upload to cloud"),
                             outlined_icons::CloudUpload());
@@ -7020,12 +7022,12 @@ bool ScreenshotToolPalette::addMainSecondaryButtons(const Options& options, QBox
         connect(m_cloudUploadButton, &adqt::widgets::AdButton::clicked, this,
                 [this] { activateActionTool(QStringLiteral("upload-to-cloud")); });
         setCloudUploadBusy(m_cloudUploadBusy);
-        m_saveButton = addActionButton("Save as file", custom_outlined_icons::Save());
-        applyScreenshotShortcutTooltip(m_saveButton, QStringLiteral("Save as file"),
+        m_saveAsButton = addActionButton("Save as file", outlined_icons::FileAdd());
+        applyScreenshotShortcutTooltip(m_saveAsButton, QStringLiteral("Save as file"),
                                        QStringLiteral("save_as_file"));
-        m_saveButton->setObjectName(QStringLiteral("screenshotSaveAsFileButton"));
-        addButton(m_saveButton);
-        connect(m_saveButton, &adqt::widgets::AdButton::clicked, this,
+        m_saveAsButton->setObjectName(QStringLiteral("screenshotSaveAsFileButton"));
+        addButton(m_saveAsButton);
+        connect(m_saveAsButton, &adqt::widgets::AdButton::clicked, this,
                 [this]() { activateActionTool(QStringLiteral("save-as-file")); });
     }
 
@@ -7233,13 +7235,13 @@ void ScreenshotToolPalette::addMainActionButtons(const Options& options, QBoxLay
         m_printButton->hide();
         connect(m_printButton, &adqt::widgets::AdButton::clicked, this,
                 [this]() { activateActionTool(QStringLiteral("print")); });
-        m_quickSaveButton = addActionButton("Quick save", custom_outlined_icons::QuickSave());
-        applyScreenshotShortcutTooltip(m_quickSaveButton, QStringLiteral("Quick save"),
-                                       QStringLiteral("quick_save"));
-        m_quickSaveButton->setObjectName(QStringLiteral("screenshotQuickSaveButton"));
-        m_quickSaveButton->hide();
-        connect(m_quickSaveButton, &adqt::widgets::AdButton::clicked, this,
-                [this]() { activateActionTool(QStringLiteral("quick-save")); });
+        m_saveButton = addActionButton("Save", custom_outlined_icons::Save());
+        applyScreenshotShortcutTooltip(m_saveButton, QStringLiteral("Save"),
+                                       QStringLiteral("save"));
+        m_saveButton->setObjectName(QStringLiteral("screenshotSaveButton"));
+        m_saveButton->hide();
+        connect(m_saveButton, &adqt::widgets::AdButton::clicked, this,
+                [this]() { activateActionTool(QStringLiteral("save")); });
         m_cloudUploadButton =
             addActionButton(QT_TRANSLATE_NOOP("ScreenshotToolPalette", "Upload to cloud"),
                             outlined_icons::CloudUpload());
@@ -7250,12 +7252,12 @@ void ScreenshotToolPalette::addMainActionButtons(const Options& options, QBoxLay
         connect(m_cloudUploadButton, &adqt::widgets::AdButton::clicked, this,
                 [this] { activateActionTool(QStringLiteral("upload-to-cloud")); });
         setCloudUploadBusy(m_cloudUploadBusy);
-        m_saveButton = addActionButton("Save as file", custom_outlined_icons::Save());
-        applyScreenshotShortcutTooltip(m_saveButton, QStringLiteral("Save as file"),
+        m_saveAsButton = addActionButton("Save as file", outlined_icons::FileAdd());
+        applyScreenshotShortcutTooltip(m_saveAsButton, QStringLiteral("Save as file"),
                                        QStringLiteral("save_as_file"));
-        m_saveButton->setObjectName(QStringLiteral("screenshotSaveAsFileButton"));
-        addButton(m_saveButton);
-        connect(m_saveButton, &adqt::widgets::AdButton::clicked, this,
+        m_saveAsButton->setObjectName(QStringLiteral("screenshotSaveAsFileButton"));
+        addButton(m_saveAsButton);
+        connect(m_saveAsButton, &adqt::widgets::AdButton::clicked, this,
                 [this]() { activateActionTool(QStringLiteral("save-as-file")); });
     }
 

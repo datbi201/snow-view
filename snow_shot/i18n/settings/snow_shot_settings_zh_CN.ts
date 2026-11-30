@@ -1636,6 +1636,10 @@
             <translation>录制屏幕</translation>
         </message>
         <message>
+            <source>Save</source>
+            <translation>保存</translation>
+        </message>
+        <message>
             <source>Save as file</source>
             <translation>保存为文件</translation>
         </message>
@@ -4548,6 +4552,10 @@
         <message>
             <source>Runs when AirDrop confirms sharing</source>
             <translation>在隔空投送确认分享成功后执行</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>保存</translation>
         </message>
         <message>
             <source>Save as file</source>

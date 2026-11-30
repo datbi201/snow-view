@@ -326,8 +326,6 @@ void ScreenshotToolbarWindow::connectActionCommands(ScreenshotToolPalette& toolP
     connect(&toolPalette, &ScreenshotToolPalette::pinWindowRequested, this, [this]() {
         m_commands.invoke(&ScreenshotToolbarCommandSink::pinWindowSelectionToScreen);
     });
-    connect(&toolPalette, &ScreenshotToolPalette::quickSaveRequested, this,
-            [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::quickSaveSelection); });
     connect(&toolPalette, &ScreenshotToolPalette::airDropRequested, this,
             [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::airDropSelection); });
     connect(&toolPalette, &ScreenshotToolPalette::printRequested, this,
@@ -335,6 +333,8 @@ void ScreenshotToolbarWindow::connectActionCommands(ScreenshotToolPalette& toolP
     connect(&toolPalette, &ScreenshotToolPalette::cloudUploadRequested, this,
             [this] { m_commands.invoke(&ScreenshotToolbarCommandSink::uploadSelectionToCloud); });
     connect(&toolPalette, &ScreenshotToolPalette::saveRequested, this,
+            [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::saveSelectionToFile); });
+    connect(&toolPalette, &ScreenshotToolPalette::saveAsRequested, this,
             [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::saveSelectionToFile); });
     connect(&toolPalette, &ScreenshotToolPalette::cancelRequested, this,
             [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::cancelCapture); });

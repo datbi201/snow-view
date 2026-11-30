@@ -26,11 +26,21 @@ ShellLaunchCoordinator::Request ShellLaunchCoordinator::parse(const QStringList&
     if (!request.valid)
         return request;
     const auto supported = supportedPinFileExtensions();
+    const auto supportedImages = image::supportedImageFileExtensions();
     for (qsizetype i = 0; i < files.replayArguments.size(); i += 2) {
         const auto flag = files.replayArguments.at(i);
         const auto path = files.replayArguments.at(i + 1);
         if (flag == u"--explorer-selection") {
             request.fileArguments << flag << path;
+            continue;
+        }
+        // SnowView: view requests open the image editor window instead of a pinned window.
+        if (flag == u"--view-with-snow-shot") {
+            if (supportedImages.contains(QFileInfo(path).suffix().toLower())) {
+                request.viewPaths.append(path);
+                request.fileArguments << flag << path;
+            } else
+                request.unsupportedPaths.append(path);
             continue;
         }
         if (supported.contains(QFileInfo(path).suffix().toLower())) {
@@ -46,6 +56,7 @@ ShellLaunchCoordinator::Intent
 ShellLaunchCoordinator::updateCandidate(const Request& request) const {
     auto candidate = m_update;
     candidate.paths.append(request.paths);
+    candidate.viewPaths.append(request.viewPaths);
     candidate.fileArguments.append(request.fileArguments);
     candidate.foreground = candidate.foreground || request.foreground;
     return candidate;
@@ -65,6 +76,7 @@ ShellLaunchCoordinator::Intent ShellLaunchCoordinator::retainUpdate(const Reques
 
 void ShellLaunchCoordinator::retainStorage(const Request& request) {
     m_storage.paths.append(request.paths);
+    m_storage.viewPaths.append(request.viewPaths);
     m_storage.fileArguments.append(request.fileArguments);
     m_storage.foreground = m_storage.foreground || request.foreground;
 }

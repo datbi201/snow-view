@@ -3,6 +3,7 @@
 #include "../services/screenshotprintinteractionguard.h"
 #include "snow_shot/presentation/screenshotairdropservice.h"
 #include "snow_shot/presentation/screenshotclouduploadservice.h"
+#include "snow_shot/presentation/screenshotencodingsettings.h"
 #include "snow_shot/presentation/screenshotmanualsave.h"
 #include "snow_shot/presentation/screenshotprintservice.h"
 #include "snow_shot/presentation/screenshotsaveasfiledialog.h"
@@ -39,17 +40,13 @@ struct Destination {
     QString directory;
     QString name;
 };
-Destination destination(Operation operation) {
+Destination destination(Operation) {
     const storage::ScreenshotSettings settings;
     const auto timestamp = QDateTime::currentDateTime();
-    const bool quick = operation == Operation::QuickSave;
-    return {
-        quick ? storage::expandScreenshotExportDirectory(settings.imageSaveDirectory(), timestamp)
-              : ScreenshotImageFileService::saveDialogDirectory(settings.lastManualSaveDirectory(),
-                                                                settings.imageSaveDirectory()),
-        ScreenshotImageFileService::suggestedBaseName(quick ? settings.autoSaveFilenameFormat()
-                                                            : settings.manualSaveFilenameFormat(),
-                                                      timestamp)};
+    return {ScreenshotImageFileService::saveDialogDirectory(settings.lastManualSaveDirectory(),
+                                                            settings.imageSaveDirectory()),
+            ScreenshotImageFileService::suggestedBaseName(settings.manualSaveFilenameFormat(),
+                                                          timestamp)};
 }
 #endif
 } // namespace
@@ -219,27 +216,22 @@ struct ImageEditingExportController::Impl {
                             snapshot = std::move(snapshot)](QString path) {
             if (!request || active != request)
                 return;
-            if (operation == Operation::Save)
-                path = ScreenshotRecognitionFileExport::normalizedPath(path, snapshot.kind);
+            path = ScreenshotRecognitionFileExport::normalizedPath(path, snapshot.kind);
             const auto paths = ScreenshotRecognitionFileExport::outputPaths(path, snapshot);
-            auto submitSnapshot = [this, request, snapshot, output, path, operation] {
+            auto submitSnapshot = [this, request, snapshot, path, operation] {
                 if (!request || active != request)
                     return;
                 submit(
                     request,
-                    [snapshot, output, path, operation](const auto& cancel) {
+                    [snapshot, path](const auto& cancel) {
                         const auto cancelled = [&cancel] {
                             return cancel.isCancellationRequested();
                         };
                         if (cancelled())
                             return ScreenshotExportTaskResult::failure(
                                 ScreenshotExportFailureStage::Cancelled, {});
-                        const auto result =
-                            operation == Operation::QuickSave
-                                ? ScreenshotRecognitionFileExport::quickSave(
-                                      snapshot, output.directory, output.name, cancelled)
-                                : ScreenshotRecognitionFileExport::saveToPath(snapshot, path, true,
-                                                                              cancelled);
+                        const auto result = ScreenshotRecognitionFileExport::saveToPath(
+                            snapshot, path, true, cancelled);
                         return result.succeeded()
                                    ? ScreenshotExportTaskResult{}
                                    : ScreenshotExportTaskResult::failure(
@@ -250,15 +242,8 @@ struct ImageEditingExportController::Impl {
                     },
                     operation, path);
             };
-            if (operation == Operation::Save)
-                confirmOverwrite(request, paths, std::move(submitSnapshot));
-            else
-                submitSnapshot();
+            confirmOverwrite(request, paths, std::move(submitSnapshot));
         };
-        if (operation == Operation::QuickSave) {
-            write({});
-            return;
-        }
         auto* dialog = new QFileDialog(
             owner, QCoreApplication::translate("snow_shot::presentation::ImageEditingWindow",
                                                "Save as file"));
@@ -301,10 +286,13 @@ struct ImageEditingExportController::Impl {
     }
 #endif
     void image(QPointer<Request> request, Operation operation, ScreenshotExportSource source,
-               QWidget* owner, QWidget* stackingOwner) {
+               QWidget* owner, QWidget* stackingOwner,
+               ImageEditingExportController::SaveOptions saveOptions = {}) {
         request->artifact = std::make_shared<ScreenshotExportArtifact>(std::move(source));
         const auto artifact = request->artifact;
-        const auto done = [this, request](auto result) {
+        const auto done = [this, request, onSaved = saveOptions.fileSaved](auto result) {
+            if (result.succeeded() && onSaved && !result.savedPath.isEmpty())
+                onSaved(result.savedPath);
             finish(request, result.succeeded(), result.error);
         };
         switch (operation) {
@@ -343,29 +331,28 @@ struct ImageEditingExportController::Impl {
         case Operation::Copy:
             Q_UNREACHABLE();
         case Operation::Save:
-            if (storage::ScreenshotSettings().saveAsFileDialog() == QStringLiteral("snow_shot")) {
-                if (!ScreenshotSaveAsFileDialog::open(
-                        request, owner, artifact, {},
-                        [this, request](bool saved) { finish(request, saved); }, stackingOwner,
-                        Qt::WindowModal))
+            if (saveOptions.directOverwrite && !saveOptions.initialFilePath.isEmpty()) {
+                const auto format =
+                    ScreenshotImageFileService::formatForPath(saveOptions.initialFilePath)
+                        .value_or(ScreenshotImageFileFormat::Png);
+                const auto encoding = screenshotEncodingOptions(storage::ScreenshotSettings());
+                const ScreenshotPdfOptions pdf{
+                    screenshot_pdf::pageSizeForKey(storage::ScreenshotSettings().pdfPageSize())};
+                if (!artifact->requestSaveToPath(request, saveOptions.initialFilePath, format,
+                                                 encoding, done, pdf)) {
                     finish(
                         request, false,
                         QCoreApplication::translate("snow_shot::presentation::ImageEditingWindow",
                                                     "Export could not be started"));
-            } else {
-                const auto save = ScreenshotManualSaveService::open(request, owner, artifact, done);
-                if (!request || active != request)
-                    return;
-                request->save = save;
-                if (!save.isValid())
-                    finish(
-                        request, false,
-                        QCoreApplication::translate("snow_shot::presentation::ImageEditingWindow",
-                                                    "Export could not be started"));
+                }
+                break;
             }
-            break;
-        case Operation::QuickSave:
-            if (!artifact->requestQuickSave(request, done))
+            [[fallthrough]];
+        case Operation::SaveAs:
+            if (!ScreenshotSaveAsFileDialog::open(
+                    request, owner, artifact, saveOptions.fileSaved,
+                    [this, request](bool saved) { finish(request, saved); }, stackingOwner,
+                    Qt::WindowModal, {}, false, saveOptions.initialFilePath))
                 finish(request, false,
                        QCoreApplication::translate("snow_shot::presentation::ImageEditingWindow",
                                                    "Export could not be started"));
@@ -468,13 +455,15 @@ bool ImageEditingExportController::canStart(Operation operation) const {
     return !m_impl->active && (operation == Operation::Copy || !m_impl->copy);
 }
 void ImageEditingExportController::start(Operation operation, Content content, QWidget* owner,
-                                         QWidget* stackingOwner, Completion completion) {
+                                         QWidget* stackingOwner, Completion completion,
+                                         SaveOptions saveOptions) {
     if (operation == Operation::Copy || !canStart(operation) || !owner)
         return;
     auto& d = *m_impl;
     auto* request = d.begin(operation, owner, std::move(completion));
     if (auto* source = std::get_if<ScreenshotExportSource>(&content)) {
-        d.image(request, operation, std::move(*source), owner, stackingOwner);
+        d.image(request, operation, std::move(*source), owner, stackingOwner,
+                std::move(saveOptions));
         return;
     }
 #if SNOW_SHOT_ENABLE_IMAGE_CONVERSION || SNOW_SHOT_ENABLE_LATEX_RECOGNITION ||                     \

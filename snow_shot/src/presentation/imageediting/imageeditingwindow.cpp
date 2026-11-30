@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "snow_shot/presentation/imageeditingwindow.h"
+#include "snowimageqtcodec.h"
+#include "snow_shot/presentation/screenshotexportcoordinator.h"
 #include "snow_shot/presentation/components/windowconfirmation.h"
 #include "snow_shot/shortcuts/annotationoptionshortcut.h"
 #include "snow_shot/presentation/screenshotpinnedrenderpreparation.h"
 #include "snow_shot/presentation/canvasdrawingpreferences.h"
 #include "imageeditingexportcontroller.h"
 #include "snow_shot/presentation/imageeditingcanvas.h"
+#include "snow_shot/presentation/components/actionpopupmenu.h"
 #include "snow_shot/presentation/components/canvasactiontoolbar.h"
 #include "snow_shot/presentation/components/imagedropsurface.h"
 #include "snow_shot/presentation/collagedocument.h"
@@ -41,21 +44,52 @@
 #include "widgets/message.h"
 #include "icon_renderer.h"
 #include "widgets/button.h"
+#include "widgets/input_number.h"
+#include "widgets/slider.h"
+#include <QAbstractButton>
 #include <QApplication>
 #include <QClipboard>
+#include <QColorSpace>
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QMimeData>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFileIconProvider>
 #include <QFileInfo>
 #include <QPainter>
+#include <QPainterPath>
+#include <QProcess>
 #include <QScreen>
 #include <QScopedValueRollback>
 #include <QScopeGuard>
+#include <QScrollArea>
+#include <QSettings>
+#include <QStandardPaths>
+#include <tuple>
+#include <QSignalBlocker>
 #include <QThread>
 #include <QStackedLayout>
+#include <QDateTime>
+#include <QDir>
+#include <QFontMetrics>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QImageReader>
+#include <QLabel>
+#include <QListWidget>
+#include <QLocale>
+#include <QPixmap>
+#include <QScrollBar>
+#include <QSlider>
+#include <QStackedWidget>
+#include <QTransform>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <memory>
 #include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -67,10 +101,12 @@
 
 namespace snow_shot::presentation {
 using adqt::widgets::AdButton;
+using adqt::widgets::AdInputNumber;
 using adqt::widgets::AdMessage;
 using adqt::widgets::AdMessageHandle;
 using adqt::widgets::AdMessageService;
 using adqt::widgets::AdModal;
+using adqt::widgets::AdSlider;
 using Session = ScreenshotRecognitionSessionController;
 using Tool = ScreenshotToolPalette::Tool;
 using ExportOperation = ImageEditingExportController::Operation;
@@ -205,6 +241,481 @@ ScreenshotExportCoordinator::Work readEditingFile(QString path,
 }
 } // namespace
 
+namespace {
+// SnowView Rev0.1: whole-raster color adjustment behind the image toolbar.
+// brightness/contrast/saturation take -100..100, sharpen takes 0..100.
+QImage snowViewAdjustedImage(const QImage& source, int brightness, int contrast, int saturation,
+                             int sharpen) {
+    if (source.isNull())
+        return {};
+    QImage image = source.convertToFormat(QImage::Format_ARGB32);
+    const double offset = brightness * 2.55;
+    const double factor = 1.0 + contrast / 100.0;
+    const double saturationFactor = 1.0 + saturation / 100.0;
+    uchar table[256];
+    for (int i = 0; i < 256; ++i)
+        table[i] = static_cast<uchar>(std::clamp((i - 128) * factor + 128 + offset, 0.0, 255.0));
+    for (int y = 0; y < image.height(); ++y) {
+        auto* line = reinterpret_cast<QRgb*>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb pixel = line[x];
+            int red = table[qRed(pixel)];
+            int green = table[qGreen(pixel)];
+            int blue = table[qBlue(pixel)];
+            if (saturation != 0) {
+                const int gray = qGray(red, green, blue);
+                red = std::clamp(qRound(gray + (red - gray) * saturationFactor), 0, 255);
+                green = std::clamp(qRound(gray + (green - gray) * saturationFactor), 0, 255);
+                blue = std::clamp(qRound(gray + (blue - gray) * saturationFactor), 0, 255);
+            }
+            line[x] = qRgba(red, green, blue, qAlpha(pixel));
+        }
+    }
+    if (sharpen > 0 && image.width() > 2 && image.height() > 2) {
+        const double k = sharpen / 100.0 * 0.75;
+        const QImage original = image;
+        const auto sharpened = [k](int center, int up, int down, int left, int right) {
+            return std::clamp(qRound(center * (1.0 + 4.0 * k) - k * (up + down + left + right)), 0,
+                              255);
+        };
+        for (int y = 1; y < image.height() - 1; ++y) {
+            auto* line = reinterpret_cast<QRgb*>(image.scanLine(y));
+            const auto* above = reinterpret_cast<const QRgb*>(original.constScanLine(y - 1));
+            const auto* mid = reinterpret_cast<const QRgb*>(original.constScanLine(y));
+            const auto* below = reinterpret_cast<const QRgb*>(original.constScanLine(y + 1));
+            for (int x = 1; x < image.width() - 1; ++x) {
+                line[x] = qRgba(sharpened(qRed(mid[x]), qRed(above[x]), qRed(below[x]),
+                                          qRed(mid[x - 1]), qRed(mid[x + 1])),
+                                sharpened(qGreen(mid[x]), qGreen(above[x]), qGreen(below[x]),
+                                          qGreen(mid[x - 1]), qGreen(mid[x + 1])),
+                                sharpened(qBlue(mid[x]), qBlue(above[x]), qBlue(below[x]),
+                                          qBlue(mid[x - 1]), qBlue(mid[x + 1])),
+                                qAlpha(mid[x]));
+            }
+        }
+    }
+    return image;
+}
+
+// SnowView Rev0.1: per-channel histogram stretch (outer 1% clipped) plus mild sharpening.
+QImage snowViewAutoEnhancedImage(const QImage& source) {
+    if (source.isNull())
+        return {};
+    const QImage image = source.convertToFormat(QImage::Format_ARGB32);
+    int low[3] = {0, 0, 0};
+    int high[3] = {255, 255, 255};
+    const qint64 clip =
+        std::max<qint64>(1, static_cast<qint64>(image.width()) * image.height() / 100);
+    for (int channel = 0; channel < 3; ++channel) {
+        qint64 histogram[256] = {};
+        for (int y = 0; y < image.height(); ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            for (int x = 0; x < image.width(); ++x)
+                ++histogram[channel == 0   ? qRed(line[x])
+                            : channel == 1 ? qGreen(line[x])
+                                           : qBlue(line[x])];
+        }
+        qint64 seen = 0;
+        for (int i = 0; i < 256; ++i) {
+            seen += histogram[i];
+            if (seen >= clip) {
+                low[channel] = i;
+                break;
+            }
+        }
+        seen = 0;
+        for (int i = 255; i >= 0; --i) {
+            seen += histogram[i];
+            if (seen >= clip) {
+                high[channel] = i;
+                break;
+            }
+        }
+    }
+    QImage stretched = image;
+    for (int y = 0; y < stretched.height(); ++y) {
+        auto* line = reinterpret_cast<QRgb*>(stretched.scanLine(y));
+        for (int x = 0; x < stretched.width(); ++x) {
+            const auto stretch = [](int value, int lo, int hi) {
+                return hi <= lo ? value : std::clamp((value - lo) * 255 / (hi - lo), 0, 255);
+            };
+            line[x] = qRgba(stretch(qRed(line[x]), low[0], high[0]),
+                            stretch(qGreen(line[x]), low[1], high[1]),
+                            stretch(qBlue(line[x]), low[2], high[2]), qAlpha(line[x]));
+        }
+    }
+    return snowViewAdjustedImage(stretched, 0, 0, 0, 25);
+}
+
+// SnowView Rev0.2: map image extensions to snow_image formats and decode thumbnails
+// via snow_shot::image_codec::decodeThumbnail so static Qt builds display JPEG/WebP/HEIC/AVIF/JXL.
+snow::image::Format snowViewFormatForPath(const QString& path) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == QStringLiteral("png") || suffix == QStringLiteral("apng"))
+        return snow::image::Format::png;
+    if (suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg"))
+        return snow::image::Format::jpeg;
+    if (suffix == QStringLiteral("bmp"))
+        return snow::image::Format::bmp;
+    if (suffix == QStringLiteral("gif"))
+        return snow::image::Format::gif;
+    if (suffix == QStringLiteral("webp"))
+        return snow::image::Format::webp;
+    if (suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff"))
+        return snow::image::Format::tiff;
+    if (suffix == QStringLiteral("avif"))
+        return snow::image::Format::avif;
+    if (suffix == QStringLiteral("heic") || suffix == QStringLiteral("heif"))
+        return snow::image::Format::heif;
+    if (suffix == QStringLiteral("jxl"))
+        return snow::image::Format::jxl;
+    return snow::image::Format::unknown;
+}
+
+QImage snowViewDecodeThumbnail(const QString& path, QSize targetPixelSize,
+                               const std::function<bool()>& cancelled) {
+    constexpr qint64 kMaxThumbInputBytes = 128LL * 1024LL * 1024LL;
+    if (targetPixelSize.isEmpty() || (cancelled && cancelled()))
+        return {};
+    QFile file(path);
+    const qint64 fileSize = file.size();
+    if (fileSize <= 0 || fileSize > kMaxThumbInputBytes || !file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray bytes = file.read(fileSize + 1);
+    if (bytes.isEmpty() || bytes.size() != fileSize || (cancelled && cancelled()))
+        return {};
+    QImage decoded = snow_shot::image_codec::decodeThumbnail(bytes, snowViewFormatForPath(path),
+                                                             targetPixelSize, nullptr, cancelled);
+    if (!decoded.isNull())
+        return decoded;
+    if (cancelled && cancelled())
+        return {};
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    if (const QSize size = reader.size(); size.isValid())
+        reader.setScaledSize(size.scaled(targetPixelSize, Qt::KeepAspectRatio));
+    return reader.read();
+}
+
+// SnowView Rev0.3 (1.6.5-0.3): 10 curated color filter presets with adjustable blend intensity.
+enum class SnowViewColorFilterPreset {
+    Grayscale,
+    BwContrast,
+    Sepia,
+    Nostalgia,
+    Vintage,
+    Warm,
+    Cool,
+    Fade,
+    Vivid,
+    Negative,
+};
+
+QImage snowViewApplyColorFilter(const QImage& source, SnowViewColorFilterPreset preset,
+                                int intensity = 100) {
+    if (source.isNull())
+        return {};
+    const int clampedIntensity = std::clamp(intensity, 0, 100);
+    if (clampedIntensity == 0)
+        return source;
+    const double blend = clampedIntensity / 100.0;
+    QImage image = source.convertToFormat(QImage::Format_ARGB32);
+    const auto sCurve = [](int value, double factor) {
+        return std::clamp(qRound((value - 128) * factor + 128.0), 0, 255);
+    };
+    const auto saturate = [](int r, int g, int b, double factor) {
+        const int gray = qGray(r, g, b);
+        return std::tuple<int, int, int>{
+            std::clamp(qRound(gray + (r - gray) * factor), 0, 255),
+            std::clamp(qRound(gray + (g - gray) * factor), 0, 255),
+            std::clamp(qRound(gray + (b - gray) * factor), 0, 255),
+        };
+    };
+    for (int y = 0; y < image.height(); ++y) {
+        auto* line = reinterpret_cast<QRgb*>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb pixel = line[x];
+            const int r0 = qRed(pixel);
+            const int g0 = qGreen(pixel);
+            const int b0 = qBlue(pixel);
+            int r = r0;
+            int g = g0;
+            int b = b0;
+            switch (preset) {
+            case SnowViewColorFilterPreset::Grayscale: {
+                const int luma =
+                    std::clamp(qRound(0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0), 0, 255);
+                r = g = b = luma;
+                break;
+            }
+            case SnowViewColorFilterPreset::BwContrast: {
+                const int luma =
+                    std::clamp(qRound(0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0), 0, 255);
+                r = g = b = sCurve(luma, 1.35);
+                break;
+            }
+            case SnowViewColorFilterPreset::Sepia:
+                r = std::clamp(qRound(0.393 * r0 + 0.769 * g0 + 0.189 * b0), 0, 255);
+                g = std::clamp(qRound(0.349 * r0 + 0.686 * g0 + 0.168 * b0), 0, 255);
+                b = std::clamp(qRound(0.272 * r0 + 0.534 * g0 + 0.131 * b0), 0, 255);
+                break;
+            case SnowViewColorFilterPreset::Nostalgia: {
+                auto [sr, sg, sb] = saturate(r0, g0, b0, 0.75);
+                r = std::clamp(qRound(12.0 + (sr + 12) * (243.0 / 255.0)), 0, 255);
+                g = std::clamp(qRound(12.0 + (sg + 4) * (243.0 / 255.0)), 0, 255);
+                b = std::clamp(qRound(12.0 + (sb - 10) * (243.0 / 255.0)), 0, 255);
+                break;
+            }
+            case SnowViewColorFilterPreset::Vintage: {
+                const int cr = sCurve(r0, 0.90);
+                const int cg = sCurve(g0, 0.90);
+                const int cb = sCurve(b0, 0.90);
+                r = std::clamp(qRound(cr + 10.0 * (cr / 255.0)), 0, 255);
+                g = std::clamp(qRound(cg + 6.0 * (cg / 255.0)), 0, 255);
+                b = std::clamp(qRound(cb + 8.0 * (1.0 - cb / 255.0)), 0, 255);
+                break;
+            }
+            case SnowViewColorFilterPreset::Warm: {
+                auto [sr, sg, sb] = saturate(r0, g0, b0, 1.10);
+                r = std::clamp(sr + 14, 0, 255);
+                g = std::clamp(sg + 5, 0, 255);
+                b = std::clamp(sb - 12, 0, 255);
+                break;
+            }
+            case SnowViewColorFilterPreset::Cool:
+                r = std::clamp(sCurve(r0, 1.06) - 10, 0, 255);
+                g = std::clamp(sCurve(g0, 1.06) + 2, 0, 255);
+                b = std::clamp(sCurve(b0, 1.06) + 14, 0, 255);
+                break;
+            case SnowViewColorFilterPreset::Fade: {
+                const int fr = std::clamp(qRound(22.0 + r0 * 0.88), 0, 255);
+                const int fg = std::clamp(qRound(22.0 + g0 * 0.88), 0, 255);
+                const int fb = std::clamp(qRound(22.0 + b0 * 0.88), 0, 255);
+                std::tie(r, g, b) = saturate(fr, fg, fb, 0.85);
+                break;
+            }
+            case SnowViewColorFilterPreset::Vivid:
+                std::tie(r, g, b) =
+                    saturate(sCurve(r0, 1.12), sCurve(g0, 1.12), sCurve(b0, 1.12), 1.25);
+                break;
+            case SnowViewColorFilterPreset::Negative:
+                r = 255 - r0;
+                g = 255 - g0;
+                b = 255 - b0;
+                break;
+            }
+            if (clampedIntensity < 100) {
+                r = std::clamp(qRound(r0 + (r - r0) * blend), 0, 255);
+                g = std::clamp(qRound(g0 + (g - g0) * blend), 0, 255);
+                b = std::clamp(qRound(b0 + (b - b0) * blend), 0, 255);
+            }
+            line[x] = qRgba(r, g, b, qAlpha(pixel));
+        }
+    }
+    return image;
+}
+
+class SnowViewFilterCardButton final : public QAbstractButton {
+  public:
+    explicit SnowViewFilterCardButton(QWidget* parent = nullptr) : QAbstractButton(parent) {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        setFixedSize(118, 86);
+        setMouseTracking(true);
+        connect(&adqt::theme::ThemeManager::instance(), &adqt::theme::ThemeManager::themeChanged,
+                this, [this] { update(); });
+    }
+
+    void setPreviewImage(const QImage& image) {
+        m_preview = image;
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override {
+        const auto theme = adqt::theme::ThemeManager::instance().resolveTheme(this);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        const QRectF cardRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QColor fill = isChecked()    ? theme.colorPrimaryBg
+                            : underMouse() ? theme.colorFillTertiary
+                                           : theme.colorFillQuaternary;
+        const QColor border =
+            isChecked() || hasFocus() ? theme.colorPrimary : theme.colorBorderSecondary;
+        painter.setPen(QPen(border, isChecked() ? 1.5 : 1.0));
+        painter.setBrush(fill);
+        painter.drawRoundedRect(cardRect, theme.borderRadiusSM, theme.borderRadiusSM);
+
+        const QRectF thumbArea(8.0, 6.0, width() - 16.0, 52.0);
+        if (!m_preview.isNull()) {
+            QPainterPath clip;
+            clip.addRoundedRect(thumbArea, 4.0, 4.0);
+            painter.save();
+            painter.setClipPath(clip);
+            const QSizeF scaled =
+                QSizeF(m_preview.size()).scaled(thumbArea.size(), Qt::KeepAspectRatioByExpanding);
+            const QRectF drawRect(thumbArea.center().x() - scaled.width() * 0.5,
+                                  thumbArea.center().y() - scaled.height() * 0.5, scaled.width(),
+                                  scaled.height());
+            painter.drawImage(drawRect, m_preview);
+            painter.restore();
+        } else {
+            painter.fillRect(thumbArea, theme.colorBgLayout);
+        }
+
+        const QRectF textRect(6.0, 61.0, width() - 12.0, 20.0);
+        painter.setPen(isChecked() ? theme.colorPrimaryText : theme.colorText);
+        QFont f = font();
+        f.setPixelSize(11);
+        f.setWeight(isChecked() ? QFont::DemiBold : QFont::Normal);
+        painter.setFont(f);
+        painter.drawText(textRect, Qt::AlignCenter | Qt::TextSingleLine, text());
+    }
+
+  private:
+    QImage m_preview;
+};
+
+// SnowView Rev0.3: theme-aware right-side docked Task Pane for Crop, Adjust, and Color Filters.
+class SnowViewTaskPanePanel final : public QWidget {
+  public:
+    explicit SnowViewTaskPanePanel(QWidget* parent = nullptr) : QWidget(parent) {
+        setObjectName(QStringLiteral("snowViewTaskPane"));
+        setFixedWidth(280);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        connect(&adqt::theme::ThemeManager::instance(), &adqt::theme::ThemeManager::themeChanged,
+                this, [this] { update(); });
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override {
+        const auto theme = adqt::theme::ThemeManager::instance().resolveTheme(this);
+        QPainter painter(this);
+        painter.fillRect(rect(), theme.colorBgContainer);
+        painter.setPen(QPen(theme.colorBorderSecondary, 1.0));
+        painter.drawLine(QPointF(0.5, 0.0), QPointF(0.5, static_cast<qreal>(height())));
+    }
+};
+
+struct SnowViewExternalEditor {
+    QString id;
+    QString label;
+    QString executablePath;
+};
+
+QString snowViewNormalizeExecutableCandidate(QString raw) {
+    raw = raw.trimmed();
+    if (raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"')) && raw.size() >= 2)
+        raw = raw.mid(1, raw.size() - 2);
+    if (raw.isEmpty())
+        return {};
+    const QFileInfo info(raw);
+    return (info.exists() && info.isFile()) ? QDir::toNativeSeparators(info.absoluteFilePath())
+                                            : QString{};
+}
+
+QString snowViewFindRegistryAppPath(const QString& exeName) {
+#ifdef Q_OS_WIN
+    const QStringList roots = {
+        QStringLiteral(
+            "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") +
+            exeName,
+        QStringLiteral(
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") +
+            exeName,
+    };
+    for (const QString& root : roots) {
+        const QSettings reg(root, QSettings::NativeFormat);
+        if (const QString resolved =
+                snowViewNormalizeExecutableCandidate(reg.value(QStringLiteral(".")).toString());
+            !resolved.isEmpty())
+            return resolved;
+        const QString dirPath = reg.value(QStringLiteral("Path")).toString().trimmed();
+        if (!dirPath.isEmpty()) {
+            if (const QString combined =
+                    snowViewNormalizeExecutableCandidate(QDir(dirPath).filePath(exeName));
+                !combined.isEmpty())
+                return combined;
+        }
+    }
+#else
+    Q_UNUSED(exeName);
+#endif
+    return {};
+}
+
+QString snowViewFirstExistingExecutable(const QStringList& candidates) {
+    for (const QString& candidate : candidates) {
+        if (const QString resolved = snowViewNormalizeExecutableCandidate(candidate);
+            !resolved.isEmpty())
+            return resolved;
+    }
+    return {};
+}
+
+QVector<SnowViewExternalEditor> snowViewDiscoverExternalEditors() {
+    QVector<SnowViewExternalEditor> editors;
+#ifdef Q_OS_WIN
+    const QString systemRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+    const QString localAppData =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString programFiles =
+        qEnvironmentVariable("ProgramFiles", QStringLiteral("C:/Program Files"));
+    const QString programFilesX86 =
+        qEnvironmentVariable("ProgramFiles(x86)", QStringLiteral("C:/Program Files (x86)"));
+
+    if (const QString paint = snowViewFirstExistingExecutable({
+            snowViewFindRegistryAppPath(QStringLiteral("mspaint.exe")),
+            QStandardPaths::findExecutable(QStringLiteral("mspaint.exe")),
+            QDir(localAppData).filePath(QStringLiteral("Microsoft/WindowsApps/mspaint.exe")),
+            QDir(systemRoot).filePath(QStringLiteral("System32/mspaint.exe")),
+        });
+        !paint.isEmpty()) {
+        editors.push_back({QStringLiteral("paint"),
+                           QCoreApplication::translate("ImageEditingWindow", "Paint"), paint});
+    }
+
+    QStringList photoshopCandidates = {
+        snowViewFindRegistryAppPath(QStringLiteral("Photoshop.exe")),
+        QStandardPaths::findExecutable(QStringLiteral("Photoshop.exe")),
+    };
+    for (const QString& pfRoot : {programFiles, programFilesX86}) {
+        const QDir adobeDir(QDir(pfRoot).filePath(QStringLiteral("Adobe")));
+        if (!adobeDir.exists())
+            continue;
+        const QStringList dirs =
+            adobeDir.entryList({QStringLiteral("Adobe Photoshop*")},
+                               QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+        for (const QString& dirName : dirs)
+            photoshopCandidates.push_back(
+                adobeDir.filePath(dirName + QStringLiteral("/Photoshop.exe")));
+    }
+    if (const QString photoshop = snowViewFirstExistingExecutable(photoshopCandidates);
+        !photoshop.isEmpty()) {
+        editors.push_back({QStringLiteral("photoshop"),
+                           QCoreApplication::translate("ImageEditingWindow", "Photoshop"),
+                           photoshop});
+    }
+
+    if (const QString photocraft = snowViewFirstExistingExecutable({
+            snowViewFindRegistryAppPath(QStringLiteral("photocraft.exe")),
+            QStandardPaths::findExecutable(QStringLiteral("photocraft.exe")),
+            QDir(programFiles).filePath(QStringLiteral("PhotoCraft/photocraft.exe")),
+            QDir(programFilesX86).filePath(QStringLiteral("PhotoCraft/photocraft.exe")),
+            QDir(localAppData).filePath(QStringLiteral("Programs/PhotoCraft/photocraft.exe")),
+        });
+        !photocraft.isEmpty()) {
+        editors.push_back({QStringLiteral("photocraft"),
+                           QCoreApplication::translate("ImageEditingWindow", "PhotoCraft"),
+                           photocraft});
+    }
+#endif
+    return editors;
+}
+} // namespace
+
 struct ImageEditingWindow::Impl {
     ImageEditingWindow& q;
     ImageEditingServices services;
@@ -212,7 +723,6 @@ struct ImageEditingWindow::Impl {
     AdModal* modal;
     PreviewSurface* surface;
     ImageEditingCanvas* canvas;
-    components::CanvasActionToolbar* zoomToolbar;
     QStackedLayout* stack;
     components::ImageDropSurface* emptyState;
     components::ImageDropSurface* dropHint;
@@ -225,6 +735,104 @@ struct ImageEditingWindow::Impl {
     ScreenshotToolPaletteHost* host;
     ScreenshotToolPalette* palette;
     AdButton *fit, *actual;
+    // SnowView Rev0.3 (1.6.5-0.2): docked right Task Pane for Crop & Adjust, rotated-image crop,
+    // extended canvas fill, annotation flatten confirmation with 10-step vector undo, and save path
+    // defaults.
+    QWidget* contentPane = nullptr;
+    QWidget* workArea = nullptr;
+    QListWidget* filmstrip = nullptr;
+    QLabel* metadataBar = nullptr;
+    QString currentFilePath;
+    QString filmstripDirPath;
+    bool filmstripSyncing = false;
+    ScreenshotExportQueue filmstripQueue;
+    quint64 filmstripGeneration = 0;
+    components::CanvasActionToolbar* imageToolbar = nullptr;
+    AdButton* flipHorizontalButton = nullptr;
+    AdButton* flipVerticalButton = nullptr;
+    AdButton* rotateClockwiseButton = nullptr;
+    AdButton* rotateCounterclockwiseButton = nullptr;
+    AdButton* cropButton = nullptr;
+    AdButton* adjustButton = nullptr;
+    AdButton* autoEnhanceButton = nullptr;
+    AdButton* grayscaleButton = nullptr;
+    AdButton* editWithButton = nullptr;
+    ActionPopupMenu* editWithMenu = nullptr;
+    struct DiskFileStamp {
+        QDateTime lastModified;
+        qint64 size = -1;
+        bool valid = false;
+    };
+    DiskFileStamp diskFileStamp;
+    struct ExternalEditorTarget {
+        QString executablePath;
+        QString label;
+        bool chooseAnotherApp = false;
+    };
+    std::optional<ExternalEditorTarget> pendingExternalEditor;
+    QPointer<AdModal> externalEditModal;
+    QPointer<AdModal> externalReloadModal;
+    SnowViewTaskPanePanel* taskPane = nullptr;
+    QStackedWidget* taskStack = nullptr;
+    QWidget* cropTaskPage = nullptr;
+    QLabel* cropPaneTitle = nullptr;
+    QLabel* cropRatioLabel = nullptr;
+    QLabel* cropAngleLabel = nullptr;
+    QLabel* cropFillLabel = nullptr;
+    AdSlider* cropAngleSlider = nullptr;
+    AdInputNumber* cropAngleInput = nullptr;
+    QLabel* cropSizeLabel = nullptr;
+    AdButton* cropResetButton = nullptr;
+    AdButton* cropSwapButton = nullptr;
+    AdButton* cropCancelButton = nullptr;
+    AdButton* cropApplyButton = nullptr;
+    enum class CropRatioPreset { Free, Original, Square, Ratio4x3, Ratio16x9, Ratio3x2 };
+    enum class CropFillMode { Auto, White, Transparent };
+    CropRatioPreset cropPreset = CropRatioPreset::Free;
+    CropFillMode cropFillMode = CropFillMode::Auto;
+    bool cropRatioSwapped = false;
+    bool cropFlattenPending = false;
+    QImage cropFlattenSource;
+    std::array<AdButton*, 6> cropPresetButtons{};
+    std::array<AdButton*, 3> cropFillButtons{};
+    QWidget* adjustTaskPage = nullptr;
+    QLabel* adjustPaneTitle = nullptr;
+    std::array<QLabel*, 4> adjustNameLabels{};
+    std::array<QLabel*, 4> adjustValueLabels{};
+    std::array<AdSlider*, 4> adjustSliders{};
+    AdButton* adjustResetButton = nullptr;
+    AdButton* adjustCancelButton = nullptr;
+    AdButton* adjustApplyButton = nullptr;
+    bool adjustActive = false;
+    QImage adjustBaseImage;
+    QImage adjustPreviewBase;
+    QTimer adjustPreviewTimer;
+    QWidget* filterTaskPage = nullptr;
+    QLabel* filterPaneTitle = nullptr;
+    QScrollArea* filterScrollArea = nullptr;
+    std::array<SnowViewFilterCardButton*, 10> filterButtons{};
+    QLabel* filterIntensityLabel = nullptr;
+    QLabel* filterIntensityValueLabel = nullptr;
+    AdSlider* filterIntensitySlider = nullptr;
+    AdButton* filterResetButton = nullptr;
+    AdButton* filterCancelButton = nullptr;
+    AdButton* filterApplyButton = nullptr;
+    bool filterActive = false;
+    SnowViewColorFilterPreset filterPreset = SnowViewColorFilterPreset::Grayscale;
+    QImage filterBaseImage;
+    QImage filterPreviewBase;
+    QTimer filterPreviewTimer;
+    enum class ToolbarSnapEdge { None, Top, Bottom, Left, Right };
+    ToolbarSnapEdge imageToolbarEdge = ToolbarSnapEdge::Top;
+    double imageToolbarAnchor = 0.5;
+    QPoint imageToolbarFreePos;
+    bool draggingImageToolbar = false;
+    QPoint imageToolbarDragStartGlobal;
+    QPoint imageToolbarDragStartTopLeft;
+    ToolbarSnapEdge floatingSnapEdge = ToolbarSnapEdge::Bottom;
+    double floatingSnapAnchor = 0.5;
+    bool floatingDragActive = false;
+    QPointer<AdModal> flattenConfirmation;
     QPointer<AdMessageHandle> statusMessage;
     WindowShortcutManager shortcuts;
     QVector<WindowShortcutManager::BindingHandle> commandBindings;
@@ -261,16 +869,13 @@ struct ImageEditingWindow::Impl {
     Impl(ImageEditingWindow& owner, ImageEditingServices service)
         : q(owner), services(std::move(service)), document(&q), modal(new AdModal(&q)),
           surface(new PreviewSurface(document)), canvas(new ImageEditingCanvas(document, surface)),
-          zoomToolbar(new components::CanvasActionToolbar(canvas)),
           stack(new QStackedLayout(surface)),
           floating(new ScreenshotFloatingToolPaletteWindow(editorOptions())),
           host(floating->paletteHost()), palette(host->palette()),
-          fit(zoomToolbar->addAction(icons::custom::outlined::FitToWindow(), "imageEditingFit")),
-          actual(zoomToolbar->addAction(icons::custom::outlined::ActualSize(),
-                                        "imageEditingActualSize")),
-          shortcuts(&q), autoFilter(new ScreenshotAutoFilterController(
-                             [this] { return document.bounds(); },
-                             [this](auto done) { done(document.image()); }, &q)),
+          filmstripQueue(ScreenshotExportCoordinator::shared(), &q), shortcuts(&q),
+          autoFilter(new ScreenshotAutoFilterController(
+              [this] { return document.bounds(); }, [this](auto done) { done(document.image()); },
+              &q)),
           exporter(services.printing, &q, services.pin, services.airDrop) {
         surface->setObjectName(QStringLiteral("imageEditingPreview"));
         surface->installEventFilter(&q);
@@ -293,11 +898,42 @@ struct ImageEditingWindow::Impl {
                              emptyState->refreshTheme();
                              dropHint->refreshTheme();
                          });
-        zoomToolbar->setObjectName(QStringLiteral("imageEditingCanvasToolbar"));
-        auto* overlay = new QVBoxLayout(canvas);
-        overlay->setContentsMargins(16, 16, 16, 16);
-        overlay->addStretch(1);
-        overlay->addWidget(zoomToolbar, 0, Qt::AlignHCenter);
+        // SnowView Rev0.3 (1.6.5-0.3): enlarged +50% draggable 4-edge-snapping image toolbar
+        // (48x48 buttons, 26x26 icons) + 10 color filter presets + non-flattening color edits.
+        imageToolbar = new components::CanvasActionToolbar(canvas, QSize(48, 48), QSize(26, 26));
+        imageToolbar->setObjectName(QStringLiteral("snowViewImageToolbar"));
+        imageToolbar->setDragHandleEnabled(true);
+        flipHorizontalButton = imageToolbar->addAction(icons::custom::outlined::FlipHorizontal(),
+                                                       "snowViewFlipHorizontal");
+        flipVerticalButton = imageToolbar->addAction(icons::custom::outlined::FlipVertical(),
+                                                     "snowViewFlipVertical");
+        rotateClockwiseButton = imageToolbar->addAction(adqt::icons::antd::outlined::RotateRight(),
+                                                        "snowViewRotateClockwise");
+        rotateCounterclockwiseButton = imageToolbar->addAction(
+            adqt::icons::antd::outlined::RotateLeft(), "snowViewRotateCounterclockwise");
+        cropButton = imageToolbar->addAction(icons::custom::outlined::Crop(), "snowViewCrop");
+        cropButton->setCheckable(true);
+        imageToolbar->addSeparator();
+        adjustButton =
+            imageToolbar->addAction(adqt::icons::antd::outlined::Control(), "snowViewAdjust");
+        adjustButton->setCheckable(true);
+        autoEnhanceButton = imageToolbar->addAction(adqt::icons::antd::outlined::Thunderbolt(),
+                                                    "snowViewAutoEnhance");
+        grayscaleButton =
+            imageToolbar->addAction(adqt::icons::antd::outlined::BgColors(), "snowViewGrayscale");
+        grayscaleButton->setCheckable(true);
+        imageToolbar->addSeparator();
+        fit = imageToolbar->addAction(icons::custom::outlined::FitToWindow(), "imageEditingFit");
+        actual = imageToolbar->addAction(icons::custom::outlined::ActualSize(),
+                                         "imageEditingActualSize");
+        imageToolbar->addSeparator();
+        editWithButton =
+            imageToolbar->addAction(adqt::icons::antd::outlined::Edit(), "snowViewEditWith");
+        editWithMenu = new ActionPopupMenu(
+            editWithButton, [this] { return createEditWithMenu(); },
+            ActionPopupMenu::Placement::BottomLeft, ActionPopupMenu::Surface::Widget);
+        imageToolbar->hide();
+        imageToolbar->adjustSize();
         floating->setObjectName(QStringLiteral("imageEditingToolbar"));
         floating->installEventFilter(&q);
         modal->setObjectName(QStringLiteral("imageEditingModal"));
@@ -316,15 +952,407 @@ struct ImageEditingWindow::Impl {
         modal->setCloseOnEscape(false);
         modal->setClosePolicy(AdModal::ClosePolicy::Manual);
         modal->setCloseOnMaskClick(false);
-        modal->setContentWidget(surface);
+        // SnowView Rev0.3: wrap [surface | docked right taskPane] above filmstrip and metadata bar.
+        contentPane = new QWidget;
+        contentPane->setObjectName(QStringLiteral("snowViewContentPane"));
+        auto* paneLayout = new QVBoxLayout(contentPane);
+        paneLayout->setContentsMargins(0, 0, 0, 0);
+        paneLayout->setSpacing(0);
+        workArea = new QWidget(contentPane);
+        workArea->setObjectName(QStringLiteral("snowViewWorkArea"));
+        auto* workLayout = new QHBoxLayout(workArea);
+        workLayout->setContentsMargins(0, 0, 0, 0);
+        workLayout->setSpacing(0);
+        workLayout->addWidget(surface, 1);
+
+        taskPane = new SnowViewTaskPanePanel(workArea);
+        auto* taskPaneOuter = new QVBoxLayout(taskPane);
+        taskPaneOuter->setContentsMargins(14, 14, 14, 14);
+        taskPaneOuter->setSpacing(10);
+        taskStack = new QStackedWidget(taskPane);
+        taskStack->setObjectName(QStringLiteral("snowViewTaskStack"));
+        taskPaneOuter->addWidget(taskStack, 1);
+
+        // Page 0: Crop & Straighten right Task Pane
+        cropTaskPage = new QWidget(taskStack);
+        cropTaskPage->setObjectName(QStringLiteral("snowViewCropPane"));
+        auto* cropLayout = new QVBoxLayout(cropTaskPage);
+        cropLayout->setContentsMargins(0, 0, 0, 0);
+        cropLayout->setSpacing(12);
+        auto* cropHeader = new QHBoxLayout;
+        cropHeader->setContentsMargins(0, 0, 0, 0);
+        cropPaneTitle = new QLabel(cropTaskPage);
+        cropPaneTitle->setObjectName(QStringLiteral("snowViewCropPaneTitle"));
+        QFont titleFont = cropPaneTitle->font();
+        titleFont.setPixelSize(14);
+        titleFont.setWeight(QFont::DemiBold);
+        cropPaneTitle->setFont(titleFont);
+        cropSizeLabel = new QLabel(cropTaskPage);
+        cropSizeLabel->setObjectName(QStringLiteral("snowViewCropSizeLabel"));
+        cropSizeLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        cropHeader->addWidget(cropPaneTitle, 1);
+        cropHeader->addWidget(cropSizeLabel, 0);
+        cropLayout->addLayout(cropHeader);
+
+        cropRatioLabel = new QLabel(cropTaskPage);
+        cropRatioLabel->setObjectName(QStringLiteral("snowViewCropRatioLabel"));
+        cropLayout->addWidget(cropRatioLabel);
+        auto* ratioGrid = new QGridLayout;
+        ratioGrid->setContentsMargins(0, 0, 0, 0);
+        ratioGrid->setSpacing(6);
+        const std::array<const char*, 6> presetNames = {"snowViewCropFree", "snowViewCropOriginal",
+                                                        "snowViewCrop1x1",  "snowViewCrop4x3",
+                                                        "snowViewCrop16x9", "snowViewCrop3x2"};
+        for (std::size_t i = 0; i < cropPresetButtons.size(); ++i) {
+            auto* btn = new AdButton(cropTaskPage);
+            btn->setObjectName(QString::fromLatin1(presetNames[i]));
+            btn->setSizeClass(AdButton::SizeClass::Small);
+            btn->setButtonStyle(AdButton::ButtonStyle::Text);
+            btn->setCheckable(true);
+            btn->setFocusPolicy(Qt::StrongFocus);
+            ratioGrid->addWidget(btn, static_cast<int>(i / 3), static_cast<int>(i % 3));
+            cropPresetButtons[i] = btn;
+            const auto presetValue = static_cast<CropRatioPreset>(i);
+            QObject::connect(btn, &AdButton::clicked, &q,
+                             [this, presetValue] { setCropRatioPreset(presetValue); });
+        }
+        cropLayout->addLayout(ratioGrid);
+
+        cropSwapButton = new AdButton(cropTaskPage);
+        cropSwapButton->setObjectName(QStringLiteral("snowViewCropSwap"));
+        cropSwapButton->setIconRef(adqt::icons::antd::outlined::Swap());
+        cropSwapButton->setSizeClass(AdButton::SizeClass::Small);
+        cropSwapButton->setButtonStyle(AdButton::ButtonStyle::Outline);
+        cropSwapButton->setReferenceIconSize({14, 14});
+        cropSwapButton->setFocusPolicy(Qt::StrongFocus);
+        cropLayout->addWidget(cropSwapButton);
+
+        auto* angleRow = new QHBoxLayout;
+        angleRow->setContentsMargins(0, 0, 0, 0);
+        cropAngleLabel = new QLabel(cropTaskPage);
+        cropAngleLabel->setObjectName(QStringLiteral("snowViewCropAngleLabel"));
+        cropAngleInput = new AdInputNumber(cropTaskPage);
+        cropAngleInput->setObjectName(QStringLiteral("snowViewCropAngleInput"));
+        cropAngleInput->setControlSize(AdInputNumber::ControlSize::Small);
+        cropAngleInput->setDecimals(0);
+        cropAngleInput->setRange(-180, 180);
+        cropAngleInput->setSingleStep(1);
+        cropAngleInput->setStepButtonLayout(AdInputNumber::StepButtonLayout::Compact);
+        cropAngleInput->setSuffixText(QStringLiteral("°"));
+        cropAngleInput->setKeyboardTracking(false);
+        cropAngleInput->setWheelStepEnabled(true);
+        cropAngleInput->setFixedWidth(84);
+        cropAngleInput->setValue(0);
+        angleRow->addWidget(cropAngleLabel, 1);
+        angleRow->addWidget(cropAngleInput, 0);
+        cropLayout->addLayout(angleRow);
+
+        cropAngleSlider = new AdSlider(cropTaskPage);
+        cropAngleSlider->setObjectName(QStringLiteral("snowViewCropAngleSlider"));
+        cropAngleSlider->setRange(-45, 45);
+        cropAngleSlider->setSingleStep(1);
+        cropAngleSlider->setPageStep(5);
+        cropAngleSlider->setTracking(true);
+        cropAngleSlider->setWheelEnabled(true);
+        cropAngleSlider->setTooltipEnabled(false);
+        cropAngleSlider->setValue(0);
+        cropLayout->addWidget(cropAngleSlider);
+
+        cropFillLabel = new QLabel(cropTaskPage);
+        cropFillLabel->setObjectName(QStringLiteral("snowViewCropFillLabel"));
+        cropLayout->addWidget(cropFillLabel);
+        auto* fillRow = new QHBoxLayout;
+        fillRow->setContentsMargins(0, 0, 0, 0);
+        fillRow->setSpacing(6);
+        const std::array<const char*, 3> fillNames = {
+            "snowViewCropFillAuto", "snowViewCropFillWhite", "snowViewCropFillTransparent"};
+        for (std::size_t i = 0; i < cropFillButtons.size(); ++i) {
+            auto* btn = new AdButton(cropTaskPage);
+            btn->setObjectName(QString::fromLatin1(fillNames[i]));
+            btn->setSizeClass(AdButton::SizeClass::Small);
+            btn->setButtonStyle(AdButton::ButtonStyle::Text);
+            btn->setCheckable(true);
+            btn->setFocusPolicy(Qt::StrongFocus);
+            fillRow->addWidget(btn, 1);
+            cropFillButtons[i] = btn;
+            const auto modeValue = static_cast<CropFillMode>(i);
+            QObject::connect(btn, &AdButton::clicked, &q, [this, modeValue] {
+                cropFillMode = modeValue;
+                syncCropFillUi();
+            });
+        }
+        cropLayout->addLayout(fillRow);
+        cropLayout->addStretch(1);
+
+        auto* cropFooter = new QHBoxLayout;
+        cropFooter->setContentsMargins(0, 0, 0, 0);
+        cropFooter->setSpacing(6);
+        cropResetButton = new AdButton(cropTaskPage);
+        cropResetButton->setObjectName(QStringLiteral("snowViewCropReset"));
+        cropResetButton->setIconRef(adqt::icons::antd::outlined::Undo());
+        cropResetButton->setSizeClass(AdButton::SizeClass::Small);
+        cropResetButton->setButtonStyle(AdButton::ButtonStyle::Text);
+        cropResetButton->setReferenceIconSize({14, 14});
+        cropResetButton->setFocusPolicy(Qt::StrongFocus);
+        cropCancelButton = new AdButton(cropTaskPage);
+        cropCancelButton->setObjectName(QStringLiteral("snowViewCropCancel"));
+        cropCancelButton->setSizeClass(AdButton::SizeClass::Small);
+        cropCancelButton->setButtonStyle(AdButton::ButtonStyle::Text);
+        cropCancelButton->setFocusPolicy(Qt::StrongFocus);
+        cropApplyButton = new AdButton(cropTaskPage);
+        cropApplyButton->setObjectName(QStringLiteral("snowViewCropApply"));
+        cropApplyButton->setSizeClass(AdButton::SizeClass::Small);
+        cropApplyButton->setButtonStyle(AdButton::ButtonStyle::Solid);
+        cropApplyButton->setAccentRole(AdButton::AccentRole::Primary);
+        cropApplyButton->setFocusPolicy(Qt::StrongFocus);
+        cropFooter->addWidget(cropResetButton);
+        cropFooter->addStretch(1);
+        cropFooter->addWidget(cropCancelButton);
+        cropFooter->addWidget(cropApplyButton);
+        cropLayout->addLayout(cropFooter);
+        taskStack->addWidget(cropTaskPage);
+
+        // Page 1: Live Adjust image right Task Pane
+        adjustTaskPage = new QWidget(taskStack);
+        adjustTaskPage->setObjectName(QStringLiteral("snowViewAdjustPane"));
+        auto* adjustLayout = new QVBoxLayout(adjustTaskPage);
+        adjustLayout->setContentsMargins(0, 0, 0, 0);
+        adjustLayout->setSpacing(12);
+        adjustPaneTitle = new QLabel(adjustTaskPage);
+        adjustPaneTitle->setObjectName(QStringLiteral("snowViewAdjustPaneTitle"));
+        adjustPaneTitle->setFont(titleFont);
+        adjustLayout->addWidget(adjustPaneTitle);
+
+        const std::array<const char*, 4> sliderNames = {
+            "snowViewAdjustBrightnessSlider", "snowViewAdjustContrastSlider",
+            "snowViewAdjustSaturationSlider", "snowViewAdjustSharpenSlider"};
+        const std::array<const char*, 4> valueNames = {
+            "snowViewAdjustBrightnessValue", "snowViewAdjustContrastValue",
+            "snowViewAdjustSaturationValue", "snowViewAdjustSharpenValue"};
+        for (int i = 0; i < 4; ++i) {
+            auto* rowHeader = new QHBoxLayout;
+            rowHeader->setContentsMargins(0, 0, 0, 0);
+            auto* caption = new QLabel(adjustTaskPage);
+            auto* valueLabel = new QLabel(QStringLiteral("0"), adjustTaskPage);
+            valueLabel->setObjectName(QString::fromLatin1(valueNames[i]));
+            valueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            rowHeader->addWidget(caption, 1);
+            rowHeader->addWidget(valueLabel, 0);
+            adjustLayout->addLayout(rowHeader);
+
+            auto* slider = new AdSlider(adjustTaskPage);
+            slider->setObjectName(QString::fromLatin1(sliderNames[i]));
+            slider->setRange(i == 3 ? 0 : -100, 100);
+            slider->setSingleStep(1);
+            slider->setPageStep(10);
+            slider->setTracking(true);
+            slider->setWheelEnabled(true);
+            slider->setTooltipEnabled(false);
+            slider->setValue(0);
+            adjustLayout->addWidget(slider);
+            adjustNameLabels[static_cast<std::size_t>(i)] = caption;
+            adjustValueLabels[static_cast<std::size_t>(i)] = valueLabel;
+            adjustSliders[static_cast<std::size_t>(i)] = slider;
+            QObject::connect(slider, &AdSlider::valueChanged, &q, [this, i](double val) {
+                const int rounded = qRound(val);
+                if (auto* lbl = adjustValueLabels[static_cast<std::size_t>(i)]) {
+                    lbl->setText(i != 3 && rounded > 0 ? QStringLiteral("+%1").arg(rounded)
+                                                       : QString::number(rounded));
+                }
+                scheduleAdjustPreview();
+            });
+        }
+        adjustLayout->addStretch(1);
+
+        auto* adjustFooter = new QHBoxLayout;
+        adjustFooter->setContentsMargins(0, 0, 0, 0);
+        adjustFooter->setSpacing(6);
+        adjustResetButton = new AdButton(adjustTaskPage);
+        adjustResetButton->setObjectName(QStringLiteral("snowViewAdjustReset"));
+        adjustResetButton->setIconRef(adqt::icons::antd::outlined::Undo());
+        adjustResetButton->setSizeClass(AdButton::SizeClass::Small);
+        adjustResetButton->setButtonStyle(AdButton::ButtonStyle::Text);
+        adjustResetButton->setReferenceIconSize({14, 14});
+        adjustResetButton->setFocusPolicy(Qt::StrongFocus);
+        adjustCancelButton = new AdButton(adjustTaskPage);
+        adjustCancelButton->setObjectName(QStringLiteral("snowViewAdjustCancel"));
+        adjustCancelButton->setSizeClass(AdButton::SizeClass::Small);
+        adjustCancelButton->setButtonStyle(AdButton::ButtonStyle::Text);
+        adjustCancelButton->setFocusPolicy(Qt::StrongFocus);
+        adjustApplyButton = new AdButton(adjustTaskPage);
+        adjustApplyButton->setObjectName(QStringLiteral("snowViewAdjustApply"));
+        adjustApplyButton->setSizeClass(AdButton::SizeClass::Small);
+        adjustApplyButton->setButtonStyle(AdButton::ButtonStyle::Solid);
+        adjustApplyButton->setAccentRole(AdButton::AccentRole::Primary);
+        adjustApplyButton->setFocusPolicy(Qt::StrongFocus);
+        adjustFooter->addWidget(adjustResetButton);
+        adjustFooter->addStretch(1);
+        adjustFooter->addWidget(adjustCancelButton);
+        adjustFooter->addWidget(adjustApplyButton);
+        adjustLayout->addLayout(adjustFooter);
+        taskStack->addWidget(adjustTaskPage);
+
+        // Page 2: 10-preset Color Filters right Task Pane
+        filterTaskPage = new QWidget(taskStack);
+        filterTaskPage->setObjectName(QStringLiteral("snowViewFilterPane"));
+        auto* filterLayout = new QVBoxLayout(filterTaskPage);
+        filterLayout->setContentsMargins(0, 0, 0, 0);
+        filterLayout->setSpacing(10);
+        filterPaneTitle = new QLabel(filterTaskPage);
+        filterPaneTitle->setObjectName(QStringLiteral("snowViewFilterPaneTitle"));
+        filterPaneTitle->setFont(titleFont);
+        filterLayout->addWidget(filterPaneTitle);
+
+        filterScrollArea = new QScrollArea(filterTaskPage);
+        filterScrollArea->setObjectName(QStringLiteral("snowViewFilterScroll"));
+        filterScrollArea->setWidgetResizable(true);
+        filterScrollArea->setFrameShape(QFrame::NoFrame);
+        filterScrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        filterScrollArea->viewport()->setAutoFillBackground(false);
+        auto* filterGridHost = new QWidget(filterScrollArea);
+        filterGridHost->setAutoFillBackground(false);
+        auto* filterGrid = new QGridLayout(filterGridHost);
+        filterGrid->setContentsMargins(0, 0, 2, 0);
+        filterGrid->setHorizontalSpacing(8);
+        filterGrid->setVerticalSpacing(8);
+        const std::array<const char*, 10> filterNames = {
+            "snowViewFilterGrayscale", "snowViewFilterBwContrast", "snowViewFilterSepia",
+            "snowViewFilterNostalgia", "snowViewFilterVintage",    "snowViewFilterWarm",
+            "snowViewFilterCool",      "snowViewFilterFade",       "snowViewFilterVivid",
+            "snowViewFilterNegative"};
+        for (int i = 0; i < 10; ++i) {
+            auto* card = new SnowViewFilterCardButton(filterGridHost);
+            card->setObjectName(QString::fromLatin1(filterNames[static_cast<std::size_t>(i)]));
+            filterButtons[static_cast<std::size_t>(i)] = card;
+            filterGrid->addWidget(card, i / 2, i % 2);
+            QObject::connect(card, &QAbstractButton::clicked, &q, [this, i] {
+                selectFilterPreset(static_cast<SnowViewColorFilterPreset>(i));
+            });
+        }
+        filterGrid->setRowStretch(5, 1);
+        filterScrollArea->setWidget(filterGridHost);
+        filterLayout->addWidget(filterScrollArea, 1);
+
+        auto* intensityHeader = new QHBoxLayout;
+        intensityHeader->setContentsMargins(0, 0, 0, 0);
+        filterIntensityLabel = new QLabel(filterTaskPage);
+        filterIntensityValueLabel = new QLabel(QStringLiteral("100%"), filterTaskPage);
+        filterIntensityValueLabel->setObjectName(QStringLiteral("snowViewFilterIntensityValue"));
+        filterIntensityValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        intensityHeader->addWidget(filterIntensityLabel, 1);
+        intensityHeader->addWidget(filterIntensityValueLabel, 0);
+        filterLayout->addLayout(intensityHeader);
+
+        filterIntensitySlider = new AdSlider(filterTaskPage);
+        filterIntensitySlider->setObjectName(QStringLiteral("snowViewFilterIntensitySlider"));
+        filterIntensitySlider->setRange(0, 100);
+        filterIntensitySlider->setSingleStep(1);
+        filterIntensitySlider->setPageStep(10);
+        filterIntensitySlider->setTracking(true);
+        filterIntensitySlider->setWheelEnabled(true);
+        filterIntensitySlider->setTooltipEnabled(false);
+        filterIntensitySlider->setValue(100);
+        filterLayout->addWidget(filterIntensitySlider);
+        QObject::connect(filterIntensitySlider, &AdSlider::valueChanged, &q, [this](double val) {
+            const int rounded = qRound(val);
+            if (filterIntensityValueLabel)
+                filterIntensityValueLabel->setText(QStringLiteral("%1%").arg(rounded));
+            scheduleFilterPreview();
+        });
+
+        auto* filterFooter = new QHBoxLayout;
+        filterFooter->setContentsMargins(0, 0, 0, 0);
+        filterFooter->setSpacing(6);
+        filterResetButton = new AdButton(filterTaskPage);
+        filterResetButton->setObjectName(QStringLiteral("snowViewFilterReset"));
+        filterResetButton->setIconRef(adqt::icons::antd::outlined::Undo());
+        filterResetButton->setSizeClass(AdButton::SizeClass::Small);
+        filterResetButton->setButtonStyle(AdButton::ButtonStyle::Text);
+        filterResetButton->setReferenceIconSize({14, 14});
+        filterResetButton->setFocusPolicy(Qt::StrongFocus);
+        filterCancelButton = new AdButton(filterTaskPage);
+        filterCancelButton->setObjectName(QStringLiteral("snowViewFilterCancel"));
+        filterCancelButton->setSizeClass(AdButton::SizeClass::Small);
+        filterCancelButton->setButtonStyle(AdButton::ButtonStyle::Text);
+        filterCancelButton->setFocusPolicy(Qt::StrongFocus);
+        filterApplyButton = new AdButton(filterTaskPage);
+        filterApplyButton->setObjectName(QStringLiteral("snowViewFilterApply"));
+        filterApplyButton->setSizeClass(AdButton::SizeClass::Small);
+        filterApplyButton->setButtonStyle(AdButton::ButtonStyle::Solid);
+        filterApplyButton->setAccentRole(AdButton::AccentRole::Primary);
+        filterApplyButton->setFocusPolicy(Qt::StrongFocus);
+        filterFooter->addWidget(filterResetButton);
+        filterFooter->addStretch(1);
+        filterFooter->addWidget(filterCancelButton);
+        filterFooter->addWidget(filterApplyButton);
+        filterLayout->addLayout(filterFooter);
+        taskStack->addWidget(filterTaskPage);
+
+        taskPane->hide();
+        workLayout->addWidget(taskPane, 0);
+        paneLayout->addWidget(workArea, 1);
+
+        adjustPreviewTimer.setSingleShot(true);
+        adjustPreviewTimer.setInterval(16);
+        QObject::connect(&adjustPreviewTimer, &QTimer::timeout, &q,
+                         [this] { applyAdjustPreviewNow(); });
+        filterPreviewTimer.setSingleShot(true);
+        filterPreviewTimer.setInterval(16);
+        QObject::connect(&filterPreviewTimer, &QTimer::timeout, &q,
+                         [this] { applyFilterPreviewNow(); });
+        filmstrip = new QListWidget(contentPane);
+        filmstrip->setObjectName(QStringLiteral("snowViewFilmstrip"));
+        filmstrip->setViewMode(QListView::IconMode);
+        filmstrip->setFlow(QListView::LeftToRight);
+        filmstrip->setWrapping(false);
+        filmstrip->setMovement(QListView::Static);
+        filmstrip->setResizeMode(QListView::Adjust);
+        filmstrip->setUniformItemSizes(true);
+        filmstrip->setSpacing(6);
+        filmstrip->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+        filmstrip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        filmstrip->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        filmstrip->setSelectionMode(QAbstractItemView::SingleSelection);
+        filmstrip->setIconSize(QSize(80, 56));
+        filmstrip->installEventFilter(&q);
+        filmstrip->viewport()->installEventFilter(&q);
+        updateFilmstripMetrics();
+        filmstrip->hide();
+        paneLayout->addWidget(filmstrip);
+        metadataBar = new QLabel(contentPane);
+        metadataBar->setObjectName(QStringLiteral("snowViewMetadataBar"));
+        metadataBar->setContentsMargins(10, 4, 10, 4);
+        metadataBar->hide();
+        paneLayout->addWidget(metadataBar);
+        modal->setContentWidget(contentPane);
+        QObject::connect(filmstrip, &QListWidget::currentItemChanged, &q,
+                         [this](QListWidgetItem* item, QListWidgetItem*) {
+                             if (filmstripSyncing || !item)
+                                 return;
+                             navigateToFile(item->data(Qt::UserRole).toString());
+                         });
+        QObject::connect(&document, &ImageEditingDocument::baseImageChanged, &q, [this] {
+            imageToolbar->setVisible(!document.image().isNull());
+            placeImageToolbar();
+            refreshMetadata();
+        });
+        imageToolbar->dragStarted = [this](const QPoint& globalPos) {
+            beginImageToolbarDrag(globalPos);
+        };
+        imageToolbar->dragMoved = [this](const QPoint& globalPos) {
+            updateImageToolbarDrag(globalPos);
+        };
+        imageToolbar->dragFinished = [this](const QPoint& globalPos) {
+            finishImageToolbarDrag(globalPos);
+        };
         QObject::connect(modal, &AdModal::closeRequested, &q, [this](auto) { q.requestClose(); });
         QObject::connect(modal, &AdModal::windowInteractionStarted, &q,
                          [this] { beginWindowInteraction(); });
         QObject::connect(modal, &AdModal::windowInteractionFinished, &q,
                          [this] { endWindowInteraction(); });
         QObject::connect(host, &ScreenshotToolPaletteHost::visibleContentChanged, &q, [this] {
-            // The shared window preserves a dragged main row as its settings change.
-            if (!manuallyPlaced)
+            // The shared window preserves a dragged/snapped anchor as its secondary row toggles.
+            if (!manuallyPlaced || floatingSnapEdge != ToolbarSnapEdge::None)
                 placeToolbar();
         });
         QObject::connect(floating, &ScreenshotFloatingToolPaletteWindow::dpiScaleCommitCompleted,
@@ -332,12 +1360,21 @@ struct ImageEditingWindow::Impl {
         QObject::connect(host, &ScreenshotToolPaletteHost::dragStarted, &q, [this] {
             manuallyPlaced = true;
             draggingToolbar = true;
+            floatingDragActive = true;
+            floatingSnapEdge = ToolbarSnapEdge::None;
             rememberToolbarOffset();
         });
         QObject::connect(floating, &ScreenshotFloatingToolPaletteWindow::dragFinished, &q, [this] {
+            const bool draggedByHandle = floatingDragActive;
+            floatingDragActive = false;
             manuallyPlaced = true;
             draggingToolbar = false;
-            rememberToolbarOffset();
+            if (draggedByHandle) {
+                snapFloatingToolbarToEdge();
+            } else {
+                floatingSnapEdge = ToolbarSnapEdge::None;
+                rememberToolbarOffset();
+            }
         });
         QObject::connect(palette, &ScreenshotToolPalette::cropRowsRequested, &q,
                          [this] { drawing(ImageEditingCanvas::Mode::CropRows); });
@@ -345,6 +1382,54 @@ struct ImageEditingWindow::Impl {
                          [this] { drawing(ImageEditingCanvas::Mode::CropColumns); });
         QObject::connect(fit, &AdButton::clicked, canvas, [this] { canvas->fit(true); });
         QObject::connect(actual, &AdButton::clicked, canvas, &ImageEditingCanvas::actualSize);
+        // SnowView Rev0.1: base-image transform actions.
+        QObject::connect(flipHorizontalButton, &AdButton::clicked, &q, [this] { flipImage(true); });
+        QObject::connect(flipVerticalButton, &AdButton::clicked, &q, [this] { flipImage(false); });
+        QObject::connect(rotateClockwiseButton, &AdButton::clicked, &q,
+                         [this] { rotateImage(true); });
+        QObject::connect(rotateCounterclockwiseButton, &AdButton::clicked, &q,
+                         [this] { rotateImage(false); });
+        QObject::connect(cropButton, &AdButton::clicked, &q, [this] { toggleCropMode(); });
+        QObject::connect(cropSwapButton, &AdButton::clicked, &q, [this] {
+            cropRatioSwapped = !cropRatioSwapped;
+            applyCropRatioPreset();
+        });
+        QObject::connect(cropResetButton, &AdButton::clicked, &q, [this] {
+            cropPreset = CropRatioPreset::Free;
+            cropFillMode = CropFillMode::Auto;
+            cropRatioSwapped = false;
+            canvas->setCropAngleDegrees(0);
+            syncCropFillUi();
+            applyCropRatioPreset();
+        });
+        QObject::connect(cropAngleSlider, &AdSlider::valueChanged, &q,
+                         [this](double value) { canvas->setCropAngleDegrees(qRound(value)); });
+        QObject::connect(cropAngleInput, &AdInputNumber::valueChanged, &q,
+                         [this](double value) { canvas->setCropAngleDegrees(qRound(value)); });
+        QObject::connect(cropCancelButton, &AdButton::clicked, &q,
+                         [this] { canvas->cancelCropRect(); });
+        QObject::connect(cropApplyButton, &AdButton::clicked, &q, [this] { canvas->commitCrop(); });
+        QObject::connect(adjustButton, &AdButton::clicked, &q, [this] { toggleAdjustMode(); });
+        QObject::connect(adjustResetButton, &AdButton::clicked, &q,
+                         [this] { resetAdjustSliders(); });
+        QObject::connect(adjustCancelButton, &AdButton::clicked, &q,
+                         [this] { exitAdjustMode(false); });
+        QObject::connect(adjustApplyButton, &AdButton::clicked, &q,
+                         [this] { exitAdjustMode(true); });
+        QObject::connect(autoEnhanceButton, &AdButton::clicked, &q, [this] { autoEnhanceImage(); });
+        QObject::connect(grayscaleButton, &AdButton::clicked, &q, [this] { toggleFilterMode(); });
+        QObject::connect(filterResetButton, &AdButton::clicked, &q, [this] { resetFilterPane(); });
+        QObject::connect(filterCancelButton, &AdButton::clicked, &q,
+                         [this] { exitFilterMode(false); });
+        QObject::connect(filterApplyButton, &AdButton::clicked, &q,
+                         [this] { exitFilterMode(true); });
+        canvas->cropRectChanged = [this](const QRect& rect, int angle) {
+            updateCropReadout(rect, angle);
+        };
+        canvas->cropRectCommitted = [this](const QRectF& box, int angle) {
+            applyCropRect(box, angle);
+        };
+        canvas->cropRectCancelled = [this] { drawing(ImageEditingCanvas::Mode::Pan); };
         QObject::connect(palette, &ScreenshotToolPalette::moveRequested, &q,
                          [this] { drawing(ImageEditingCanvas::Mode::Pan); });
         new ScreenshotStyleBinding(*palette, *canvas, &q);
@@ -463,8 +1548,8 @@ struct ImageEditingWindow::Impl {
                          [this] { exportContent(ExportOperation::Pin); });
         QObject::connect(palette, &ScreenshotToolPalette::saveRequested, &q,
                          [this] { exportContent(ExportOperation::Save); });
-        QObject::connect(palette, &ScreenshotToolPalette::quickSaveRequested, &q,
-                         [this] { exportContent(ExportOperation::QuickSave); });
+        QObject::connect(palette, &ScreenshotToolPalette::saveAsRequested, &q,
+                         [this] { exportContent(ExportOperation::SaveAs); });
         QObject::connect(palette, &ScreenshotToolPalette::printRequested, &q,
                          [this] { exportContent(ExportOperation::Print); });
         QObject::connect(palette, &ScreenshotToolPalette::cloudUploadRequested, &q,
@@ -492,12 +1577,108 @@ struct ImageEditingWindow::Impl {
             return true;
         };
         static_cast<void>(shortcuts.addBinding(&q, std::move(paste)));
+
+        const auto addCropShortcut =
+            [this](const char* id, QList<QKeyCombination> keys, Qt::KeyboardModifiers extraMods,
+                   std::function<bool()> canRun, std::function<bool()> run) {
+                WindowShortcutManager::Binding binding;
+                binding.id = QString::fromLatin1(id);
+                binding.keyCombinations = std::move(keys);
+                binding.allowedAdditionalModifiers = extraMods;
+                binding.priority = WindowShortcutManager::StandardPriority::WindowCommand;
+                binding.canActivate = [this, canRun = std::move(canRun)](const auto& context) {
+                    const auto* receiver = qobject_cast<QWidget*>(context.receiver);
+                    return receiver &&
+                           (receiver->window() == editorWindow || receiver->window() == floating) &&
+                           !WindowShortcutManager::focusAcceptsTextInput(context.focusWidget) &&
+                           !canvas->hasActiveTextEditing() && !shortcuts.inputSuspended() &&
+                           !confirmation && !flattenConfirmation && canRun();
+                };
+                binding.activate = [run = std::move(run)](const auto&) { return run(); };
+                static_cast<void>(shortcuts.addBinding(&q, std::move(binding)));
+            };
+        addCropShortcut(
+            "snowViewCropToggle", {QKeyCombination(Qt::Key_C)}, Qt::NoModifier,
+            [this] {
+                return !document.image().isNull() && !loading && !cropBusy &&
+                       !(colorSampling && colorSampling->active()) && !recognitionVisible;
+            },
+            [this] {
+                toggleCropMode();
+                return true;
+            });
+        addCropShortcut(
+            "snowViewCropCommit", {QKeyCombination(Qt::Key_Return), QKeyCombination(Qt::Key_Enter)},
+            Qt::KeypadModifier,
+            [this] { return canvas->mode() == ImageEditingCanvas::Mode::CropRect; },
+            [this] { return canvas->commitCrop(); });
+        addCropShortcut(
+            "snowViewCropCancel", {QKeyCombination(Qt::Key_Escape)}, Qt::NoModifier,
+            [this] { return canvas->mode() == ImageEditingCanvas::Mode::CropRect; },
+            [this] {
+                canvas->cancelCropRect();
+                return true;
+            });
+        addCropShortcut(
+            "snowViewAdjustCommit",
+            {QKeyCombination(Qt::Key_Return), QKeyCombination(Qt::Key_Enter)}, Qt::KeypadModifier,
+            [this] { return adjustActive; },
+            [this] {
+                exitAdjustMode(true);
+                return true;
+            });
+        addCropShortcut(
+            "snowViewAdjustCancel", {QKeyCombination(Qt::Key_Escape)}, Qt::NoModifier,
+            [this] { return adjustActive; },
+            [this] {
+                exitAdjustMode(false);
+                return true;
+            });
+        addCropShortcut(
+            "snowViewFilterCommit",
+            {QKeyCombination(Qt::Key_Return), QKeyCombination(Qt::Key_Enter)}, Qt::KeypadModifier,
+            [this] { return filterActive; },
+            [this] {
+                exitFilterMode(true);
+                return true;
+            });
+        addCropShortcut(
+            "snowViewFilterCancel", {QKeyCombination(Qt::Key_Escape)}, Qt::NoModifier,
+            [this] { return filterActive; },
+            [this] {
+                exitFilterMode(false);
+                return true;
+            });
+        addCropShortcut(
+            "snowViewFilmstripPrev", {QKeyCombination(Qt::Key_Left)}, Qt::NoModifier,
+            [this] {
+                return canvas->mode() != ImageEditingCanvas::Mode::CropRect && !adjustActive &&
+                       !filterActive && !document.image().isNull() && !loading && !cropBusy &&
+                       filmstrip && filmstrip->count() > 1 &&
+                       !(colorSampling && colorSampling->active());
+            },
+            [this] {
+                stepFilmstrip(-1);
+                return true;
+            });
+        addCropShortcut(
+            "snowViewFilmstripNext", {QKeyCombination(Qt::Key_Right)}, Qt::NoModifier,
+            [this] {
+                return canvas->mode() != ImageEditingCanvas::Mode::CropRect && !adjustActive &&
+                       !filterActive && !document.image().isNull() && !loading && !cropBusy &&
+                       filmstrip && filmstrip->count() > 1 &&
+                       !(colorSampling && colorSampling->active());
+            },
+            [this] {
+                stepFilmstrip(1);
+                return true;
+            });
         retranslate();
     }
     bool canPaste() const {
         return modal->isOpen() && !closing && !loading && !choosingFiles && !cropBusy &&
-               !exporter.busy() && !confirmation && !shortcuts.inputSuspended() &&
-               !(colorSampling && colorSampling->active());
+               !exporter.busy() && !confirmation && !flattenConfirmation &&
+               !shortcuts.inputSuspended() && !(colorSampling && colorSampling->active());
     }
     bool canImport() const {
         return !closing && !loading && !choosingFiles && document.image().isNull();
@@ -532,11 +1713,17 @@ struct ImageEditingWindow::Impl {
         dialog->open();
     }
     ~Impl() {
+        filmstripQueue.cancel();
         if (editorWindow)
             editorWindow->removeEventFilter(&q);
         floating->removeEventFilter(&q);
         surface->removeEventFilter(&q);
         canvas->removeEventFilter(&q);
+        if (filmstrip) {
+            filmstrip->removeEventFilter(&q);
+            if (filmstrip->viewport())
+                filmstrip->viewport()->removeEventFilter(&q);
+        }
         for (const auto& state : sessions)
             if (state.controller)
                 delete state.controller;
@@ -558,7 +1745,7 @@ struct ImageEditingWindow::Impl {
                         QStringLiteral("table_recognition"), QStringLiteral("qr_code_recognition"),
                         QStringLiteral("text_recognition"), QStringLiteral("text_recognition_copy"),
                         QStringLiteral("text_translation"), QStringLiteral("copy_to_clipboard"),
-                        QStringLiteral("save_as_file"), QStringLiteral("quick_save"),
+                        QStringLiteral("save"), QStringLiteral("save_as_file"),
                         QStringLiteral("print"), QStringLiteral("upload_to_cloud"),
                         QStringLiteral("move_tool"), QStringLiteral("pin_to_screen")}
                          .contains(it.key()))
@@ -686,12 +1873,141 @@ struct ImageEditingWindow::Impl {
         notice = value;
     }
     void retranslate() {
-        modal->setWindowTitle(ImageEditingWindow::tr("Image editing"));
+        modal->setWindowTitle(QCoreApplication::translate("ImageEditingWindow", "Snow Shot"));
         floating->setWindowTitle(modal->windowTitle());
         fit->setToolTip(ImageEditingWindow::tr("Fit image to window"));
         fit->setAccessibleName(fit->toolTip());
         actual->setToolTip(ImageEditingWindow::tr("View at actual size (100%)"));
         actual->setAccessibleName(actual->toolTip());
+        flipHorizontalButton->setToolTip(
+            QCoreApplication::translate("ImageEditingWindow", "Flip horizontally"));
+        flipHorizontalButton->setAccessibleName(flipHorizontalButton->toolTip());
+        flipVerticalButton->setToolTip(
+            QCoreApplication::translate("ImageEditingWindow", "Flip vertically"));
+        flipVerticalButton->setAccessibleName(flipVerticalButton->toolTip());
+        rotateClockwiseButton->setToolTip(
+            QCoreApplication::translate("ImageEditingWindow", "Rotate clockwise"));
+        rotateClockwiseButton->setAccessibleName(rotateClockwiseButton->toolTip());
+        rotateCounterclockwiseButton->setToolTip(
+            QCoreApplication::translate("ImageEditingWindow", "Rotate counterclockwise"));
+        rotateCounterclockwiseButton->setAccessibleName(rotateCounterclockwiseButton->toolTip());
+        cropButton->setToolTip(QCoreApplication::translate("ImageEditingWindow", "Crop image (C)"));
+        cropButton->setAccessibleName(cropButton->toolTip());
+        adjustButton->setToolTip(QCoreApplication::translate(
+            "ImageEditingWindow", "Adjust brightness, contrast, saturation and sharpness"));
+        adjustButton->setAccessibleName(adjustButton->toolTip());
+        autoEnhanceButton->setToolTip(
+            QCoreApplication::translate("ImageEditingWindow", "Auto enhance"));
+        autoEnhanceButton->setAccessibleName(autoEnhanceButton->toolTip());
+        grayscaleButton->setToolTip(
+            QCoreApplication::translate("ImageEditingWindow", "Color filters"));
+        grayscaleButton->setAccessibleName(grayscaleButton->toolTip());
+        if (editWithButton) {
+            editWithButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Edit with"));
+            editWithButton->setAccessibleName(editWithButton->toolTip());
+        }
+        if (cropTaskPage) {
+            cropPaneTitle->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Crop & Straighten"));
+            cropRatioLabel->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Aspect ratio"));
+            cropAngleLabel->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Angle (1° step)"));
+            cropFillLabel->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Extended canvas fill"));
+            cropPresetButtons[0]->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Free"));
+            cropPresetButtons[1]->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Original"));
+            cropPresetButtons[2]->setText(QStringLiteral("1:1"));
+            cropPresetButtons[3]->setText(QStringLiteral("4:3"));
+            cropPresetButtons[4]->setText(QStringLiteral("16:9"));
+            cropPresetButtons[5]->setText(QStringLiteral("3:2"));
+            cropSwapButton->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Swap ratio"));
+            cropSwapButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Swap width and height ratio"));
+            cropSwapButton->setAccessibleName(cropSwapButton->toolTip());
+            cropAngleSlider->setToolTip(QCoreApplication::translate(
+                "ImageEditingWindow", "Rotate image under crop frame (-45° to +45°, 1° step)"));
+            cropAngleSlider->setAccessibleName(cropAngleSlider->toolTip());
+            cropAngleInput->setToolTip(QCoreApplication::translate(
+                "ImageEditingWindow", "Image rotation angle (-180° to +180°, 1° step)"));
+            cropAngleInput->setAccessibleName(cropAngleInput->toolTip());
+            cropFillButtons[0]->setText(QCoreApplication::translate("ImageEditingWindow", "Auto"));
+            cropFillButtons[1]->setText(QCoreApplication::translate("ImageEditingWindow", "White"));
+            cropFillButtons[2]->setText(QCoreApplication::translate("ImageEditingWindow", "Empty"));
+            cropFillButtons[0]->setToolTip(QCoreApplication::translate(
+                "ImageEditingWindow", "White for JPEG/BMP, transparent for PNG"));
+            cropFillButtons[1]->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Fill extended area with white"));
+            cropFillButtons[2]->setToolTip(QCoreApplication::translate(
+                "ImageEditingWindow", "Leave extended area transparent"));
+            cropResetButton->setText(QCoreApplication::translate("ImageEditingWindow", "Reset"));
+            cropResetButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Reset crop box"));
+            cropCancelButton->setText(QCoreApplication::translate("ImageEditingWindow", "Cancel"));
+            cropCancelButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Cancel crop (Esc)"));
+            cropApplyButton->setText(QCoreApplication::translate("ImageEditingWindow", "Apply"));
+            cropApplyButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Apply crop (Enter)"));
+        }
+        if (adjustTaskPage) {
+            adjustPaneTitle->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Adjust image"));
+            adjustNameLabels[0]->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Brightness"));
+            adjustNameLabels[1]->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Contrast"));
+            adjustNameLabels[2]->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Saturation"));
+            adjustNameLabels[3]->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Sharpen"));
+            adjustResetButton->setText(QCoreApplication::translate("ImageEditingWindow", "Reset"));
+            adjustCancelButton->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Cancel"));
+            adjustCancelButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Cancel adjust (Esc)"));
+            adjustApplyButton->setText(QCoreApplication::translate("ImageEditingWindow", "Apply"));
+            adjustApplyButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Apply adjust (Enter)"));
+        }
+        if (filterTaskPage) {
+            filterPaneTitle->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Color filters"));
+            const std::array<const char*, 10> labels = {
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Grayscale"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "B&W Contrast"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Sepia"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Nostalgia"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Vintage"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Warm"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Cool"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Fade"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Vivid"),
+                QT_TRANSLATE_NOOP("ImageEditingWindow", "Negative"),
+            };
+            for (std::size_t i = 0; i < filterButtons.size(); ++i) {
+                if (!filterButtons[i])
+                    continue;
+                const QString text = QCoreApplication::translate("ImageEditingWindow", labels[i]);
+                filterButtons[i]->setText(text);
+                filterButtons[i]->setToolTip(text);
+                filterButtons[i]->setAccessibleName(text);
+            }
+            filterIntensityLabel->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Intensity"));
+            filterResetButton->setText(QCoreApplication::translate("ImageEditingWindow", "Reset"));
+            filterCancelButton->setText(
+                QCoreApplication::translate("ImageEditingWindow", "Cancel"));
+            filterCancelButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Cancel filter (Esc)"));
+            filterApplyButton->setText(QCoreApplication::translate("ImageEditingWindow", "Apply"));
+            filterApplyButton->setToolTip(
+                QCoreApplication::translate("ImageEditingWindow", "Apply filter (Enter)"));
+        }
         emptyState->title->setText(ImageEditingWindow::tr("Add images to start image editing"));
         emptyState->description->setText(
             ImageEditingWindow::tr("Drag image files here, or choose add images"));
@@ -713,6 +2029,8 @@ struct ImageEditingWindow::Impl {
             sourceError(errorSource);
         if (confirmation)
             translateConfirmation();
+        if (flattenConfirmation)
+            translateFlattenConfirmation();
         placeToolbar();
     }
     void message(QString text, AdMessage::Type type = AdMessage::Type::Error) {
@@ -765,17 +2083,191 @@ struct ImageEditingWindow::Impl {
             picker->setPopupVisible(false);
         for (auto* select : palette->findChildren<adqt::widgets::AdSelect*>())
             select->setPopupVisible(false);
+        if (editWithButton) {
+            for (auto* menu : editWithButton->findChildren<adqt::widgets::AdContextMenu*>())
+                menu->hide();
+        }
         floating->hide();
         for (auto* child : floating->findChildren<QWidget*>())
             if (child->isWindow())
                 child->hide();
     }
+    void beginImageToolbarDrag(const QPoint& globalPos) {
+        if (!imageToolbar || !canvas)
+            return;
+        draggingImageToolbar = true;
+        imageToolbarDragStartGlobal = globalPos;
+        imageToolbarDragStartTopLeft = imageToolbar->pos();
+        imageToolbar->raise();
+    }
+    void updateImageToolbarDrag(const QPoint& globalPos) {
+        if (!draggingImageToolbar || !imageToolbar || !canvas || canvas->rect().isEmpty())
+            return;
+        constexpr int kSnapThreshold = 36;
+        constexpr int kFreeMargin = 8;
+        const QRect bounds = canvas->rect();
+        const QPoint cursorLocal = canvas->mapFromGlobal(globalPos);
+        const QPoint desired =
+            imageToolbarDragStartTopLeft + (globalPos - imageToolbarDragStartGlobal);
+        const QSize currentSize = imageToolbar->size();
+        const int distTop = std::min(std::abs(desired.y() - bounds.top()),
+                                     std::max(0, cursorLocal.y() - bounds.top()));
+        const int distBottom =
+            std::min(std::abs(bounds.bottom() - (desired.y() + currentSize.height())),
+                     std::max(0, bounds.bottom() - cursorLocal.y()));
+        const int distLeft = std::min(std::abs(desired.x() - bounds.left()),
+                                      std::max(0, cursorLocal.x() - bounds.left()));
+        const int distRight =
+            std::min(std::abs(bounds.right() - (desired.x() + currentSize.width())),
+                     std::max(0, bounds.right() - cursorLocal.x()));
+        struct Candidate {
+            ToolbarSnapEdge edge;
+            int dist;
+        };
+        const std::array<Candidate, 4> candidates = {
+            Candidate{ToolbarSnapEdge::Top, distTop},
+            Candidate{ToolbarSnapEdge::Bottom, distBottom},
+            Candidate{ToolbarSnapEdge::Left, distLeft},
+            Candidate{ToolbarSnapEdge::Right, distRight},
+        };
+        const auto best = std::min_element(
+            candidates.cbegin(), candidates.cend(),
+            [](const Candidate& a, const Candidate& b) { return a.dist < b.dist; });
+        if (best != candidates.cend() && best->dist <= kSnapThreshold) {
+            imageToolbarEdge = best->edge;
+            const bool horizontal =
+                best->edge == ToolbarSnapEdge::Top || best->edge == ToolbarSnapEdge::Bottom;
+            imageToolbar->setOrientation(horizontal ? Qt::Horizontal : Qt::Vertical);
+            const QSize snappedSize = imageToolbar->size();
+            if (horizontal) {
+                const int span = std::max(1, bounds.width() - snappedSize.width() - 32);
+                const int left = cursorLocal.x() - snappedSize.width() / 2 - 16;
+                imageToolbarAnchor = std::clamp(static_cast<double>(left) / span, 0.0, 1.0);
+            } else {
+                const int span = std::max(1, bounds.height() - snappedSize.height() - 32);
+                const int top = cursorLocal.y() - snappedSize.height() / 2 - 16;
+                imageToolbarAnchor = std::clamp(static_cast<double>(top) / span, 0.0, 1.0);
+            }
+            placeImageToolbar();
+            return;
+        }
+        imageToolbarEdge = ToolbarSnapEdge::None;
+        imageToolbar->setOrientation(Qt::Horizontal);
+        const QSize freeSize = imageToolbar->size();
+        const int maxX = std::max(kFreeMargin, bounds.width() - freeSize.width() - kFreeMargin);
+        const int maxY = std::max(kFreeMargin, bounds.height() - freeSize.height() - kFreeMargin);
+        imageToolbarFreePos = QPoint(std::clamp(desired.x(), kFreeMargin, maxX),
+                                     std::clamp(desired.y(), kFreeMargin, maxY));
+        imageToolbar->move(imageToolbarFreePos);
+        imageToolbar->raise();
+    }
+    void finishImageToolbarDrag(const QPoint& globalPos) {
+        if (!draggingImageToolbar)
+            return;
+        updateImageToolbarDrag(globalPos);
+        draggingImageToolbar = false;
+        placeImageToolbar();
+        placeToolbar();
+    }
+    void placeImageToolbar() {
+        if (!imageToolbar || !canvas || canvas->rect().isEmpty())
+            return;
+        constexpr int kMargin = 16;
+        const QRect r = canvas->rect();
+        if (imageToolbarEdge == ToolbarSnapEdge::None) {
+            imageToolbar->setOrientation(Qt::Horizontal);
+            const QSize s = imageToolbar->size();
+            const int maxX = std::max(8, r.width() - s.width() - 8);
+            const int maxY = std::max(8, r.height() - s.height() - 8);
+            imageToolbarFreePos = QPoint(std::clamp(imageToolbarFreePos.x(), 8, maxX),
+                                         std::clamp(imageToolbarFreePos.y(), 8, maxY));
+            imageToolbar->move(imageToolbarFreePos);
+            imageToolbar->raise();
+            return;
+        }
+        const bool horizontal =
+            imageToolbarEdge == ToolbarSnapEdge::Top || imageToolbarEdge == ToolbarSnapEdge::Bottom;
+        imageToolbar->setOrientation(horizontal ? Qt::Horizontal : Qt::Vertical);
+        const QSize s = imageToolbar->size();
+        int x = r.left() + (r.width() - s.width()) / 2;
+        int y = r.top() + kMargin;
+        if (imageToolbarEdge == ToolbarSnapEdge::Top ||
+            imageToolbarEdge == ToolbarSnapEdge::Bottom) {
+            const int span = std::max(0, r.width() - s.width() - 2 * kMargin);
+            x = span > 0 ? r.left() + kMargin + qRound(span * imageToolbarAnchor)
+                         : r.left() + (r.width() - s.width()) / 2;
+            y = imageToolbarEdge == ToolbarSnapEdge::Top ? r.top() + kMargin
+                                                         : r.bottom() + 1 - kMargin - s.height();
+        } else {
+            const int span = std::max(0, r.height() - s.height() - 2 * kMargin);
+            x = imageToolbarEdge == ToolbarSnapEdge::Left ? r.left() + kMargin
+                                                          : r.right() + 1 - kMargin - s.width();
+            y = span > 0 ? r.top() + kMargin + qRound(span * imageToolbarAnchor)
+                         : r.top() + (r.height() - s.height()) / 2;
+        }
+        imageToolbar->move(x, y);
+        imageToolbar->raise();
+    }
+    void snapFloatingToolbarToEdge() {
+        if (!editorWindow || !floating || !host) {
+            rememberToolbarOffset();
+            return;
+        }
+        const QRect anchorSurface = (surface && !surface->size().isEmpty())
+                                        ? QRect(surface->mapToGlobal(QPoint(0, 0)), surface->size())
+                                        : editorWindow->frameGeometry();
+        const QRect mainRect =
+            host->mainToolbarContentRect().translated(floating->contentPosition());
+        if (mainRect.isEmpty() || anchorSurface.isEmpty()) {
+            rememberToolbarOffset();
+            return;
+        }
+        constexpr int kSnapThreshold = 44;
+        const int distTop = std::abs(mainRect.top() - anchorSurface.top());
+        const int distBottom = std::abs(anchorSurface.bottom() - mainRect.bottom());
+        const int distLeft = std::abs(mainRect.left() - anchorSurface.left());
+        const int distRight = std::abs(anchorSurface.right() - mainRect.right());
+        struct Candidate {
+            ToolbarSnapEdge edge;
+            int dist;
+        };
+        const std::array<Candidate, 4> candidates = {
+            Candidate{ToolbarSnapEdge::Top, distTop},
+            Candidate{ToolbarSnapEdge::Bottom, distBottom},
+            Candidate{ToolbarSnapEdge::Left, distLeft},
+            Candidate{ToolbarSnapEdge::Right, distRight},
+        };
+        const auto best = std::min_element(
+            candidates.cbegin(), candidates.cend(),
+            [](const Candidate& a, const Candidate& b) { return a.dist < b.dist; });
+        if (best != candidates.cend() && best->dist <= kSnapThreshold) {
+            floatingSnapEdge = best->edge;
+            if (best->edge == ToolbarSnapEdge::Top || best->edge == ToolbarSnapEdge::Bottom) {
+                const int span = std::max(1, anchorSurface.width() - mainRect.width() - 24);
+                floatingSnapAnchor = std::clamp(
+                    static_cast<double>(mainRect.left() - (anchorSurface.left() + 12)) / span, 0.0,
+                    1.0);
+            } else {
+                const int span = std::max(1, anchorSurface.height() - mainRect.height() - 24);
+                floatingSnapAnchor = std::clamp(
+                    static_cast<double>(mainRect.top() - (anchorSurface.top() + 12)) / span, 0.0,
+                    1.0);
+            }
+            placeToolbar();
+            return;
+        }
+        floatingSnapEdge = ToolbarSnapEdge::None;
+        rememberToolbarOffset();
+    }
     void endWindowInteraction() {
         if (!windowInteractionActive)
             return;
         windowInteractionActive = false;
-        // Match pin windows: settle at the default anchor after a move or resize.
-        manuallyPlaced = false;
+        // Preserve edge snaps across move/resize; only reset free-floating manual offset.
+        if (floatingSnapEdge == ToolbarSnapEdge::None) {
+            manuallyPlaced = false;
+        }
+        placeImageToolbar();
         placeToolbar();
     }
     void placeToolbar() {
@@ -799,18 +2291,94 @@ struct ImageEditingWindow::Impl {
         const auto geometry = floating->placementSnapshot();
         if (!geometry.bottom.isValid())
             return;
-        if (manuallyPlaced) {
+        if (manuallyPlaced && floatingSnapEdge == ToolbarSnapEdge::None) {
             // Keep the user's main row fixed when secondary rows grow or change direction.
             const auto position =
                 frame.topLeft() + toolbarOffset - host->mainToolbarContentRect().topLeft();
             floating->moveContentTo(floating->constrainedContentPosition(position));
         } else {
-            const auto placement = ScreenshotGeometryMapper::anchoredToolbarPlacement(
-                QPoint(frame.right() + 1, frame.bottom() + 1),
-                QPoint(frame.right() + 1, frame.top()), geometry.bottom, geometry.top, bounds, 4);
-            floating->setStyleToolbarAboveMain(placement.usesTopRightPlacement);
+            // Anchor relative to surface for Top, Bottom, Left, or Right edge snaps.
+            const QRect anchorSurface =
+                (surface && !surface->size().isEmpty())
+                    ? QRect(surface->mapToGlobal(QPoint(0, 0)), surface->size())
+                    : frame;
+            const auto& topLayout =
+                geometry.top.mainToolbarContentRect.isEmpty() ? geometry.bottom : geometry.top;
+            const auto& bottomLayout =
+                geometry.bottom.mainToolbarContentRect.isEmpty() ? topLayout : geometry.bottom;
+            constexpr int kSurfaceInset = 12;
+            const ToolbarSnapEdge effectiveEdge = floatingSnapEdge == ToolbarSnapEdge::None
+                                                      ? ToolbarSnapEdge::Bottom
+                                                      : floatingSnapEdge;
+            bool preferAbove = effectiveEdge == ToolbarSnapEdge::Bottom;
+            if (effectiveEdge == ToolbarSnapEdge::Left || effectiveEdge == ToolbarSnapEdge::Right) {
+                preferAbove = floatingSnapAnchor >= 0.5;
+            }
+            const auto& probeLayout = preferAbove ? topLayout : bottomLayout;
+            const QRect probeMain = probeLayout.mainToolbarContentRect;
+            const QRect probeOccupied = probeLayout.occupiedContentRect.isEmpty()
+                                            ? probeMain
+                                            : probeLayout.occupiedContentRect;
+            int targetMainLeft =
+                anchorSurface.left() + (anchorSurface.width() - probeMain.width()) / 2;
+            int targetMainTop = anchorSurface.bottom() - kSurfaceInset - probeMain.height() + 1;
+            if (effectiveEdge == ToolbarSnapEdge::Top) {
+                const int span =
+                    std::max(0, anchorSurface.width() - probeMain.width() - 2 * kSurfaceInset);
+                targetMainLeft =
+                    span > 0
+                        ? anchorSurface.left() + kSurfaceInset + qRound(span * floatingSnapAnchor)
+                        : anchorSurface.left() + (anchorSurface.width() - probeMain.width()) / 2;
+                targetMainTop = anchorSurface.top() + kSurfaceInset;
+                if (imageToolbar && imageToolbar->isVisible() &&
+                    imageToolbarEdge == ToolbarSnapEdge::Top) {
+                    const int imageBarBottom =
+                        canvas->mapToGlobal(imageToolbar->geometry().bottomLeft()).y();
+                    targetMainTop = std::max(targetMainTop, imageBarBottom + 8);
+                }
+            } else if (effectiveEdge == ToolbarSnapEdge::Bottom) {
+                const int span =
+                    std::max(0, anchorSurface.width() - probeMain.width() - 2 * kSurfaceInset);
+                targetMainLeft =
+                    span > 0
+                        ? anchorSurface.left() + kSurfaceInset + qRound(span * floatingSnapAnchor)
+                        : anchorSurface.left() + (anchorSurface.width() - probeMain.width()) / 2;
+                targetMainTop = anchorSurface.bottom() + 1 - kSurfaceInset - probeMain.height();
+                if (imageToolbar && imageToolbar->isVisible() &&
+                    imageToolbarEdge == ToolbarSnapEdge::Bottom) {
+                    const int imageBarTop =
+                        canvas->mapToGlobal(imageToolbar->geometry().topLeft()).y();
+                    targetMainTop = std::min(targetMainTop, imageBarTop - 8 - probeMain.height());
+                }
+            } else if (effectiveEdge == ToolbarSnapEdge::Left) {
+                targetMainLeft = anchorSurface.left() + kSurfaceInset;
+                const int span =
+                    std::max(0, anchorSurface.height() - probeMain.height() - 2 * kSurfaceInset);
+                targetMainTop =
+                    span > 0
+                        ? anchorSurface.top() + kSurfaceInset + qRound(span * floatingSnapAnchor)
+                        : anchorSurface.top() + (anchorSurface.height() - probeMain.height()) / 2;
+            } else {
+                targetMainLeft = anchorSurface.right() + 1 - kSurfaceInset - probeMain.width();
+                const int span =
+                    std::max(0, anchorSurface.height() - probeMain.height() - 2 * kSurfaceInset);
+                targetMainTop =
+                    span > 0
+                        ? anchorSurface.top() + kSurfaceInset + qRound(span * floatingSnapAnchor)
+                        : anchorSurface.top() + (anchorSurface.height() - probeMain.height()) / 2;
+            }
+            const QPoint desiredPos = QPoint(targetMainLeft, targetMainTop) - probeMain.topLeft();
+            const QRect shiftedOccupied = probeOccupied.translated(desiredPos);
+            const bool useAbove = preferAbove ? (shiftedOccupied.top() >= bounds.top() ||
+                                                 geometry.bottom.mainToolbarContentRect.isEmpty())
+                                              : (shiftedOccupied.bottom() > bounds.bottom() &&
+                                                 !geometry.top.mainToolbarContentRect.isEmpty());
+            floating->setStyleToolbarAboveMain(useAbove);
             floating->resetPhysicalSizeInvariant();
-            floating->moveContentTo(placement.contentPosition);
+            const auto& chosen = useAbove ? topLayout : bottomLayout;
+            const auto& chosenMain = chosen.mainToolbarContentRect;
+            const QPoint basePos = QPoint(targetMainLeft, targetMainTop) - chosenMain.topLeft();
+            floating->moveContentTo(floating->constrainedContentPosition(basePos));
         }
         floating->show();
     }
@@ -868,7 +2436,7 @@ struct ImageEditingWindow::Impl {
     void syncPalette() {
         if (session && session->active())
             return;
-        palette->setHistoryState({document.runtime().canUndo(), document.runtime().canRedo()});
+        palette->setHistoryState({document.canUndo(), document.canRedo()});
         palette->setStyleToolbarState(canvas->canvasStyleToolbarState());
         palette->setWatermarkConfig(canvas->canvasWatermarkConfig());
         palette->setSpotlightConfig(canvas->canvasSpotlightConfig());
@@ -876,13 +2444,32 @@ struct ImageEditingWindow::Impl {
     void drawing(ImageEditingCanvas::Mode mode) {
         if (loading || cropBusy || document.image().isNull())
             return;
+        if (adjustActive)
+            exitAdjustMode(false);
+        if (filterActive)
+            exitFilterMode(false);
+        if (mode != ImageEditingCanvas::Mode::CropRect && cropFlattenPending) {
+            cropFlattenPending = false;
+            cropFlattenSource = {};
+            document.clearPreviewImage();
+            canvas->setCanvasContentVisible(true);
+        }
         cancelColorSampling();
         if (session)
             session->deactivate();
         translateWhenReady = false;
         stack->setCurrentWidget(canvas);
         static_cast<void>(canvas->resetEditingStatePreservingTool());
+        if (mode == ImageEditingCanvas::Mode::CropRect) {
+            cropPreset = CropRatioPreset::Free;
+            cropFillMode = CropFillMode::Auto;
+            cropRatioSwapped = false;
+            canvas->setCropAspectRatio(std::nullopt);
+            syncCropFillUi();
+        }
         canvas->setMode(mode);
+        const bool cropRectActive = canvas->mode() == ImageEditingCanvas::Mode::CropRect;
+        syncCropUiState(cropRectActive);
         palette->setCropToolsState(mode == ImageEditingCanvas::Mode::CropRows,
                                    mode == ImageEditingCanvas::Mode::CropColumns);
         fit->setEnabled(true);
@@ -894,11 +2481,225 @@ struct ImageEditingWindow::Impl {
         canvas->setFocus();
         syncAvailability();
         syncPalette();
+        if (workArea && workArea->layout())
+            workArea->layout()->activate();
         placeToolbar();
+    }
+    [[nodiscard]] QColor resolvedCropExtensionFillColor() const {
+        if (cropFillMode == CropFillMode::White)
+            return Qt::white;
+        if (cropFillMode == CropFillMode::Transparent)
+            return Qt::transparent;
+        if (!currentFilePath.isEmpty()) {
+            const auto fmt = snowViewFormatForPath(currentFilePath);
+            if (fmt == snow::image::Format::jpeg || fmt == snow::image::Format::bmp)
+                return Qt::white;
+            if (fmt != snow::image::Format::unknown)
+                return Qt::transparent;
+        }
+        const QImage& src = (cropFlattenPending && !cropFlattenSource.isNull()) ? cropFlattenSource
+                                                                                : document.image();
+        return (!src.isNull() && !src.hasAlphaChannel()) ? Qt::white : Qt::transparent;
+    }
+    void syncCropFillUi() {
+        for (std::size_t i = 0; i < cropFillButtons.size(); ++i) {
+            if (!cropFillButtons[i])
+                continue;
+            const bool selected = static_cast<CropFillMode>(i) == cropFillMode;
+            cropFillButtons[i]->setChecked(selected);
+            cropFillButtons[i]->setButtonStyle(selected ? AdButton::ButtonStyle::Solid
+                                                        : AdButton::ButtonStyle::Text);
+            cropFillButtons[i]->setAccentRole(selected ? AdButton::AccentRole::Primary
+                                                       : AdButton::AccentRole::Neutral);
+        }
+        canvas->setCropExtensionFillColor(resolvedCropExtensionFillColor());
+    }
+    void syncTaskPaneVisibility() {
+        const bool showCrop = canvas->mode() == ImageEditingCanvas::Mode::CropRect;
+        const bool showAdjust = adjustActive && !showCrop;
+        const bool showFilter = filterActive && !showCrop && !showAdjust;
+        if (showCrop && taskStack && cropTaskPage)
+            taskStack->setCurrentWidget(cropTaskPage);
+        else if (showAdjust && taskStack && adjustTaskPage)
+            taskStack->setCurrentWidget(adjustTaskPage);
+        else if (showFilter && taskStack && filterTaskPage)
+            taskStack->setCurrentWidget(filterTaskPage);
+        if (taskPane) {
+            taskPane->setVisible(showCrop || showAdjust || showFilter);
+            if (workArea && workArea->layout())
+                workArea->layout()->activate();
+        }
+        QTimer::singleShot(0, &q, [this] {
+            placeImageToolbar();
+            placeToolbar();
+        });
+    }
+    void syncCropUiState(bool active) {
+        if (cropButton) {
+            cropButton->setChecked(active);
+            cropButton->setButtonStyle(active ? AdButton::ButtonStyle::Solid
+                                              : AdButton::ButtonStyle::Text);
+            cropButton->setAccentRole(active ? AdButton::AccentRole::Primary
+                                             : AdButton::AccentRole::Neutral);
+        }
+        syncTaskPaneVisibility();
+        if (active)
+            updateCropReadout(canvas->cropPixelRect(), canvas->cropAngleDegrees());
+        for (std::size_t i = 0; i < cropPresetButtons.size(); ++i) {
+            if (!cropPresetButtons[i])
+                continue;
+            const bool selected = active && static_cast<CropRatioPreset>(i) == cropPreset;
+            cropPresetButtons[i]->setChecked(selected);
+            cropPresetButtons[i]->setButtonStyle(selected ? AdButton::ButtonStyle::Solid
+                                                          : AdButton::ButtonStyle::Text);
+            cropPresetButtons[i]->setAccentRole(selected ? AdButton::AccentRole::Primary
+                                                         : AdButton::AccentRole::Neutral);
+        }
+        if (cropSwapButton)
+            cropSwapButton->setEnabled(active && cropPreset != CropRatioPreset::Free &&
+                                       cropPreset != CropRatioPreset::Square);
+    }
+    void toggleCropMode() {
+        if (loading || cropBusy || document.image().isNull())
+            return;
+        if (canvas->mode() == ImageEditingCanvas::Mode::CropRect) {
+            drawing(ImageEditingCanvas::Mode::Pan);
+            return;
+        }
+        confirmAnnotationFlattenThen([this](bool flatten) {
+            cropFlattenPending = flatten;
+            cropFlattenSource = flatten ? document.renderFlattenedBaseImage() : QImage();
+            if (flatten) {
+                if (cropFlattenSource.isNull()) {
+                    cropFlattenPending = false;
+                    return;
+                }
+                document.setPreviewImage(cropFlattenSource);
+                canvas->setCanvasContentVisible(false);
+            }
+            drawing(ImageEditingCanvas::Mode::CropRect);
+        });
+    }
+    void setCropRatioPreset(CropRatioPreset preset) {
+        if (preset == cropPreset && preset != CropRatioPreset::Free)
+            cropRatioSwapped = !cropRatioSwapped;
+        else
+            cropRatioSwapped = false;
+        cropPreset = preset;
+        applyCropRatioPreset();
+    }
+    void applyCropRatioPreset() {
+        std::optional<double> ratio;
+        const QSize imgSize = document.image().size();
+        switch (cropPreset) {
+        case CropRatioPreset::Free:
+            ratio = std::nullopt;
+            break;
+        case CropRatioPreset::Original:
+            if (imgSize.height() > 0)
+                ratio = static_cast<double>(imgSize.width()) / imgSize.height();
+            break;
+        case CropRatioPreset::Square:
+            ratio = 1.0;
+            break;
+        case CropRatioPreset::Ratio4x3:
+            ratio = 4.0 / 3.0;
+            break;
+        case CropRatioPreset::Ratio16x9:
+            ratio = 16.0 / 9.0;
+            break;
+        case CropRatioPreset::Ratio3x2:
+            ratio = 3.0 / 2.0;
+            break;
+        }
+        if (ratio && *ratio > 0.0 && cropRatioSwapped && cropPreset != CropRatioPreset::Square)
+            ratio = 1.0 / *ratio;
+        canvas->setCropAspectRatio(ratio);
+        syncCropUiState(canvas->mode() == ImageEditingCanvas::Mode::CropRect);
+        canvas->setFocus();
+    }
+    void updateCropReadout(const QRect& rect, int angleDegrees) {
+        if (cropSizeLabel)
+            cropSizeLabel->setText(
+                QStringLiteral("%1 × %2 px").arg(rect.width()).arg(rect.height()));
+        if (cropAngleInput) {
+            const QSignalBlocker blocker(cropAngleInput);
+            if (qRound(cropAngleInput->value()) != angleDegrees)
+                cropAngleInput->setValue(angleDegrees);
+        }
+        if (cropAngleSlider) {
+            const QSignalBlocker blocker(cropAngleSlider);
+            const int clamped = std::clamp(angleDegrees, -45, 45);
+            if (qRound(cropAngleSlider->value()) != clamped)
+                cropAngleSlider->setValue(clamped);
+        }
+    }
+    void applyCropRect(const QRectF& pixelBox, int angleDegrees) {
+        if (cropBusy || loading || closing)
+            return;
+        const bool flatten = cropFlattenPending;
+        const QImage base =
+            flatten && !cropFlattenSource.isNull() ? cropFlattenSource : document.image();
+        const QColor fillColor = resolvedCropExtensionFillColor();
+        cropFlattenPending = false;
+        cropFlattenSource = {};
+        document.clearPreviewImage();
+        canvas->setCanvasContentVisible(true);
+        drawing(ImageEditingCanvas::Mode::Pan);
+        if (base.isNull() || !pixelBox.isValid() || pixelBox.isEmpty())
+            return;
+        const QRect rounded(qRound(pixelBox.left()), qRound(pixelBox.top()),
+                            std::clamp(qRound(pixelBox.width()), 1, 16384),
+                            std::clamp(qRound(pixelBox.height()), 1, 16384));
+        if (angleDegrees == 0 && rounded == base.rect() && !flatten)
+            return;
+        const int outW = rounded.width();
+        const int outH = rounded.height();
+        const bool wantTransparent = fillColor.alpha() == 0;
+        QImage cropped;
+        if (angleDegrees == 0 && base.rect().contains(rounded) &&
+            (wantTransparent || !base.hasAlphaChannel())) {
+            // Preserve bit-exact pixels and native format for axis-aligned sub-crops.
+            cropped = base.copy(rounded);
+        } else {
+            const QImage::Format targetFormat =
+                wantTransparent ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32;
+            cropped = QImage(outW, outH, targetFormat);
+            cropped.setDevicePixelRatio(base.devicePixelRatio());
+            cropped.setColorSpace(base.colorSpace());
+            cropped.fill(wantTransparent ? Qt::transparent : fillColor);
+            {
+                QPainter painter(&cropped);
+                painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                painter.translate(-QPointF(rounded.topLeft()));
+                if (angleDegrees != 0) {
+                    const QPointF imgCenter(base.width() * 0.5, base.height() * 0.5);
+                    painter.translate(imgCenter);
+                    painter.rotate(static_cast<qreal>(angleDegrees));
+                    painter.translate(-imgCenter);
+                }
+                painter.drawImage(QPointF(0.0, 0.0), base);
+            }
+            if (!wantTransparent && base.format() != targetFormat &&
+                base.format() != QImage::Format_Invalid &&
+                base.format() != QImage::Format_Indexed8 && base.format() != QImage::Format_Mono &&
+                base.format() != QImage::Format_MonoLSB && !base.hasAlphaChannel()) {
+                cropped = cropped.convertToFormat(base.format());
+            }
+        }
+        if (!cropped.isNull()) {
+            if (flatten)
+                document.applyFlattenedBaseImage(std::move(cropped));
+            else
+                document.applyBaseImage(std::move(cropped));
+            canvas->fit();
+        }
     }
     void setCropBusy(bool busy) {
         cropBusy = busy;
         canvas->setEnabled(!busy);
+        if (taskPane)
+            taskPane->setEnabled(!busy);
         floating->setEnabled(!busy && !loading);
     }
     void crop(ImageEditingDocument::CropAxis axis, int first, int last) {
@@ -925,9 +2726,744 @@ struct ImageEditingWindow::Impl {
             setCropBusy(false);
         }
     }
+    // SnowView Rev0.1: keep filmstrip selection synced with currentFilePath without re-triggering
+    // navigation.
+    void syncFilmstripSelection() {
+        if (!filmstrip)
+            return;
+        filmstripSyncing = true;
+        int matchRow = -1;
+        if (!currentFilePath.isEmpty()) {
+            const QString target = QFileInfo(currentFilePath).absoluteFilePath();
+            for (int row = 0; row < filmstrip->count(); ++row) {
+                if (QString::compare(filmstrip->item(row)->data(Qt::UserRole).toString(), target,
+                                     Qt::CaseInsensitive) == 0) {
+                    matchRow = row;
+                    break;
+                }
+            }
+        }
+        if (matchRow >= 0)
+            filmstrip->setCurrentRow(matchRow);
+        filmstripSyncing = false;
+    }
+    void updateFilmstripMetrics() {
+        if (!filmstrip)
+            return;
+        const QSize thumbSize = filmstrip->iconSize();
+        const int textHeight = filmstrip->fontMetrics().height();
+        const QSize itemSize(std::max(94, thumbSize.width() + 14),
+                             thumbSize.height() + textHeight + 18);
+        for (int row = 0; row < filmstrip->count(); ++row) {
+            if (auto* item = filmstrip->item(row))
+                item->setSizeHint(itemSize);
+        }
+        const int hbarHeight = filmstrip->horizontalScrollBar()
+                                   ? filmstrip->horizontalScrollBar()->sizeHint().height()
+                                   : 0;
+        const int totalHeight = itemSize.height() + hbarHeight + filmstrip->frameWidth() * 2 + 12;
+        if (filmstrip->height() != totalHeight)
+            filmstrip->setFixedHeight(totalHeight);
+    }
+    void stepFilmstrip(int delta) {
+        if (!filmstrip || filmstrip->count() <= 1)
+            return;
+        const int current = filmstrip->currentRow();
+        const int next =
+            std::clamp((current >= 0 ? current : 0) + delta, 0, filmstrip->count() - 1);
+        if (next != current)
+            if (auto* item = filmstrip->item(next))
+                navigateToFile(item->data(Qt::UserRole).toString());
+    }
+    // SnowView Rev0.2: filmstrip of the current file's folder, asynchronously decoded with
+    // snow_image so static Release builds render JPEG/WebP/HEIC/AVIF/JXL previews smoothly.
+    void refreshFilmstrip() {
+        if (!filmstrip)
+            return;
+        if (currentFilePath.isEmpty()) {
+            filmstripQueue.cancel();
+            ++filmstripGeneration;
+            filmstripSyncing = true;
+            filmstrip->clear();
+            filmstripDirPath.clear();
+            filmstrip->hide();
+            metadataBar->hide();
+            filmstripSyncing = false;
+            return;
+        }
+        const QFileInfo current(currentFilePath);
+        const QString dirPath = current.absolutePath();
+        if (!filmstripDirPath.isEmpty() &&
+            QString::compare(filmstripDirPath, dirPath, Qt::CaseInsensitive) == 0 &&
+            filmstrip->count() > 0) {
+            syncFilmstripSelection();
+            filmstrip->setVisible(filmstrip->count() > 1);
+            refreshMetadata();
+            return;
+        }
+        filmstripQueue.cancel();
+        const quint64 generation = ++filmstripGeneration;
+        filmstripSyncing = true;
+        filmstrip->clear();
+        filmstripDirPath = dirPath;
+        const QDir dir(dirPath);
+        const QStringList filters{
+            QStringLiteral("*.png"),  QStringLiteral("*.jpg"),  QStringLiteral("*.jpeg"),
+            QStringLiteral("*.bmp"),  QStringLiteral("*.gif"),  QStringLiteral("*.webp"),
+            QStringLiteral("*.tif"),  QStringLiteral("*.tiff"), QStringLiteral("*.avif"),
+            QStringLiteral("*.heic"), QStringLiteral("*.heif"), QStringLiteral("*.jxl")};
+        const QFileInfoList entries =
+            dir.entryInfoList(filters, QDir::Files | QDir::Readable, QDir::Name);
+        updateFilmstripMetrics();
+        const QSize thumbSize = filmstrip->iconSize();
+        const int textHeight = filmstrip->fontMetrics().height();
+        const QSize itemSize(std::max(94, thumbSize.width() + 14),
+                             thumbSize.height() + textHeight + 18);
+        QStringList queuedPaths;
+        queuedPaths.reserve(std::min<qsizetype>(entries.size(), 500));
+        int currentRow = -1;
+        int row = 0;
+        for (const auto& entry : entries) {
+            if (row >= 500)
+                break;
+            auto* item = new QListWidgetItem(filmstrip);
+            const QString filePath = entry.absoluteFilePath();
+            item->setData(Qt::UserRole, filePath);
+            item->setToolTip(entry.fileName());
+            item->setText(entry.fileName());
+            item->setSizeHint(itemSize);
+            queuedPaths.append(filePath);
+            if (QString::compare(filePath, current.absoluteFilePath(), Qt::CaseInsensitive) == 0)
+                currentRow = row;
+            ++row;
+        }
+        if (currentRow >= 0)
+            filmstrip->setCurrentRow(currentRow);
+        filmstripSyncing = false;
+        filmstrip->setVisible(entries.size() > 1);
+        refreshMetadata();
+
+        if (queuedPaths.size() <= 1)
+            return;
+
+        // Decode visible neighborhood around currentRow outward first.
+        QVector<int> order;
+        order.reserve(queuedPaths.size());
+        const int anchor = currentRow >= 0 ? currentRow : 0;
+        order.append(anchor);
+        for (int offset = 1; offset < queuedPaths.size(); ++offset) {
+            if (anchor + offset < queuedPaths.size())
+                order.append(anchor + offset);
+            if (anchor - offset >= 0)
+                order.append(anchor - offset);
+        }
+        const qreal dpr = std::max<qreal>(1.0, filmstrip->devicePixelRatioF());
+        const QSize pixelTarget(std::max(1, qRound(thumbSize.width() * dpr)),
+                                std::max(1, qRound(thumbSize.height() * dpr)));
+        for (const int idx : order) {
+            const QString path = queuedPaths.at(idx);
+            auto decoded = std::make_shared<QImage>();
+            static_cast<void>(filmstripQueue.enqueue(
+                ScreenshotExportCoordinator::Priority::Background,
+                [path, pixelTarget, decoded](const auto& cancel) {
+                    *decoded = snowViewDecodeThumbnail(
+                        path, pixelTarget, [&cancel] { return cancel.isCancellationRequested(); });
+                    return ScreenshotExportTaskResult{};
+                },
+                [this, generation, idx, path, dpr, decoded](auto) {
+                    if (closing || generation != filmstripGeneration || !filmstrip || idx < 0 ||
+                        idx >= filmstrip->count() || decoded->isNull())
+                        return;
+                    auto* targetItem = filmstrip->item(idx);
+                    if (!targetItem || QString::compare(targetItem->data(Qt::UserRole).toString(),
+                                                        path, Qt::CaseInsensitive) != 0)
+                        return;
+                    QPixmap pixmap = QPixmap::fromImage(*decoded);
+                    pixmap.setDevicePixelRatio(dpr);
+                    targetItem->setIcon(pixmap);
+                }));
+        }
+    }
+    // SnowView Rev0.1: one-line metadata for the current file under the filmstrip.
+    void refreshMetadata() {
+        if (!metadataBar)
+            return;
+        if (currentFilePath.isEmpty() || document.image().isNull()) {
+            metadataBar->hide();
+            return;
+        }
+        const QFileInfo info(currentFilePath);
+        const QSize size = document.image().size();
+        QString text =
+            QStringLiteral("%1  •  %2 × %3 px  •  %4  •  %5")
+                .arg(info.fileName(), QString::number(size.width()), QString::number(size.height()),
+                     QLocale().formattedDataSize(info.size()),
+                     info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
+        if (filmstrip && filmstrip->count() > 1 && filmstrip->currentRow() >= 0)
+            text += QStringLiteral("  •  ") +
+                    QCoreApplication::translate("ImageEditingWindow", "%1 of %2")
+                        .arg(filmstrip->currentRow() + 1)
+                        .arg(filmstrip->count());
+        metadataBar->setText(text);
+        metadataBar->show();
+    }
+    void navigateToFile(const QString& path) {
+        if (path.isEmpty() || QString::compare(path, currentFilePath, Qt::CaseInsensitive) == 0 ||
+            closing)
+            return;
+        q.confirmDiscard([this, path](bool accepted) {
+            if (closing)
+                return;
+            if (accepted)
+                q.presentFile(path);
+            else
+                syncFilmstripSelection();
+        });
+    }
+    void captureDiskFileStamp(const QString& path) {
+        if (path.isEmpty()) {
+            diskFileStamp = {};
+            return;
+        }
+        const QFileInfo info(path);
+        diskFileStamp = {info.lastModified(), info.size(), info.exists() && info.isFile()};
+    }
+    void refreshSavedFilmstripEntry(const QString& savedPath) {
+        if (savedPath.isEmpty())
+            return;
+        const QFileInfo savedInfo(savedPath);
+        if (!filmstrip || filmstripDirPath.isEmpty() ||
+            QString::compare(savedInfo.absolutePath(), filmstripDirPath, Qt::CaseInsensitive) !=
+                0) {
+            filmstripDirPath.clear();
+            refreshFilmstrip();
+            return;
+        }
+        QListWidgetItem* match = nullptr;
+        int matchRow = -1;
+        for (int row = 0; row < filmstrip->count(); ++row) {
+            auto* item = filmstrip->item(row);
+            if (item && QString::compare(item->data(Qt::UserRole).toString(), savedPath,
+                                         Qt::CaseInsensitive) == 0) {
+                match = item;
+                matchRow = row;
+                break;
+            }
+        }
+        if (!match) {
+            filmstripDirPath.clear();
+            refreshFilmstrip();
+            return;
+        }
+        if (filmstrip->currentRow() != matchRow) {
+            filmstripSyncing = true;
+            filmstrip->setCurrentRow(matchRow);
+            filmstripSyncing = false;
+        }
+        refreshMetadata();
+        const QSize thumbSize = filmstrip->iconSize();
+        const qreal dpr = std::max<qreal>(1.0, filmstrip->devicePixelRatioF());
+        const QSize pixelTarget(std::max(1, qRound(thumbSize.width() * dpr)),
+                                std::max(1, qRound(thumbSize.height() * dpr)));
+        const quint64 generation = filmstripGeneration;
+        auto decoded = std::make_shared<QImage>();
+        static_cast<void>(filmstripQueue.enqueue(
+            ScreenshotExportCoordinator::Priority::Background,
+            [savedPath, pixelTarget, decoded](const auto& cancel) {
+                *decoded = snowViewDecodeThumbnail(
+                    savedPath, pixelTarget, [&cancel] { return cancel.isCancellationRequested(); });
+                return ScreenshotExportTaskResult{};
+            },
+            [this, generation, matchRow, savedPath, dpr, decoded](auto) {
+                if (closing || generation != filmstripGeneration || !filmstrip || matchRow < 0 ||
+                    matchRow >= filmstrip->count() || decoded->isNull())
+                    return;
+                auto* targetItem = filmstrip->item(matchRow);
+                if (!targetItem || QString::compare(targetItem->data(Qt::UserRole).toString(),
+                                                    savedPath, Qt::CaseInsensitive) != 0)
+                    return;
+                QPixmap pixmap = QPixmap::fromImage(*decoded);
+                pixmap.setDevicePixelRatio(dpr);
+                targetItem->setIcon(pixmap);
+            }));
+    }
+    adqt::widgets::AdContextMenu* createEditWithMenu() {
+        if (!editWithButton || document.image().isNull() || loading || cropBusy || closing)
+            return nullptr;
+        auto* menu = new adqt::widgets::AdContextMenu(editWithButton);
+        menu->setObjectName(QStringLiteral("snowViewEditWithMenu"));
+        const QFileIconProvider iconProvider;
+        const auto editors = snowViewDiscoverExternalEditors();
+        for (const auto& editor : editors) {
+            QIcon icon = iconProvider.icon(QFileInfo(editor.executablePath));
+            if (icon.isNull())
+                icon = adqt::icons::makeIcon(adqt::icons::antd::outlined::Edit());
+            auto* action = menu->addAction(icon, editor.label);
+            action->setObjectName(QStringLiteral("snowViewEditWith_") + editor.id);
+            QObject::connect(action, &QAction::triggered, &q, [this, editor] {
+                openInExternalEditor({editor.executablePath, editor.label, false});
+            });
+        }
+        if (!editors.isEmpty())
+            menu->addSeparator();
+        auto* chooseApp = menu->addItem(
+            QCoreApplication::translate("ImageEditingWindow", "Choose another app..."),
+            adqt::icons::antd::outlined::AppstoreAdd());
+        chooseApp->setObjectName(QStringLiteral("snowViewEditWithChooseApp"));
+        QObject::connect(chooseApp, &QAction::triggered, &q, [this] {
+            openInExternalEditor(
+                {{},
+                 QCoreApplication::translate("ImageEditingWindow", "Choose another app..."),
+                 true});
+        });
+        return menu;
+    }
+    void launchExternalEditorNow(const ExternalEditorTarget& target, const QString& filePath) {
+        if (filePath.isEmpty())
+            return;
+        const QString nativePath = QDir::toNativeSeparators(filePath);
+        bool started = false;
+        if (target.chooseAnotherApp) {
+#ifdef Q_OS_WIN
+            started =
+                QProcess::startDetached(QStringLiteral("rundll32.exe"),
+                                        {QStringLiteral("shell32.dll,OpenAs_RunDLL"), nativePath});
+#endif
+        } else if (!target.executablePath.isEmpty()) {
+            started = QProcess::startDetached(target.executablePath, {nativePath});
+        }
+        if (!started)
+            message(QCoreApplication::translate("ImageEditingWindow",
+                                                "Could not launch external editor"));
+    }
+    void openInExternalEditor(ExternalEditorTarget target) {
+        if (document.image().isNull() || loading || cropBusy || closing || exporter.busy() ||
+            confirmation || flattenConfirmation || externalEditModal || externalReloadModal)
+            return;
+        if (!q.preparePendingEdits())
+            return;
+        if (currentFilePath.isEmpty()) {
+            pendingExternalEditor = std::move(target);
+            if (!exportContent(ExportOperation::SaveAs))
+                pendingExternalEditor.reset();
+            return;
+        }
+        if (!q.dirty()) {
+            launchExternalEditorNow(target, currentFilePath);
+            return;
+        }
+        auto* dialog = modal_window::createConfirmation(&q, surface->window());
+        dialog->setObjectName(QStringLiteral("snowViewEditWithSaveModal"));
+        externalEditModal = dialog;
+        dialog->setWindowTitle(
+            QCoreApplication::translate("ImageEditingWindow", "Save changes before opening?"));
+        dialog->setText(QCoreApplication::translate(
+            "ImageEditingWindow",
+            "This image has unsaved changes. Save the file before opening it in the external "
+            "editor?"));
+
+        auto* footer = new QWidget;
+        auto* footerLayout = new QHBoxLayout(footer);
+        footerLayout->setContentsMargins(0, 0, 0, 0);
+        footerLayout->setSpacing(8);
+        auto* openOriginalBtn = new AdButton(
+            QCoreApplication::translate("ImageEditingWindow", "Open original"), footer);
+        openOriginalBtn->setObjectName(QStringLiteral("snowViewEditWithOpenOriginal"));
+        auto* cancelBtn =
+            new AdButton(QCoreApplication::translate("ImageEditingWindow", "Cancel"), footer);
+        cancelBtn->setObjectName(QStringLiteral("snowViewEditWithCancel"));
+        auto* saveAndOpenBtn = new AdButton(
+            QCoreApplication::translate("ImageEditingWindow", "Save and open"), footer);
+        saveAndOpenBtn->setObjectName(QStringLiteral("snowViewEditWithSaveAndOpen"));
+        saveAndOpenBtn->setButtonStyle(AdButton::ButtonStyle::Solid);
+        saveAndOpenBtn->setAccentRole(AdButton::AccentRole::Primary);
+        saveAndOpenBtn->setDefault(true);
+        saveAndOpenBtn->setAutoDefault(true);
+        footerLayout->addWidget(openOriginalBtn);
+        footerLayout->addStretch(1);
+        footerLayout->addWidget(cancelBtn);
+        footerLayout->addWidget(saveAndOpenBtn);
+        dialog->setFooterWidget(footer);
+
+        enum class Choice { Cancel, SaveAndOpen, OpenOriginal };
+        auto choice = std::make_shared<Choice>(Choice::Cancel);
+        QObject::connect(saveAndOpenBtn, &AdButton::clicked, dialog, [dialog, choice] {
+            *choice = Choice::SaveAndOpen;
+            dialog->accept();
+        });
+        QObject::connect(openOriginalBtn, &AdButton::clicked, dialog, [dialog, choice] {
+            *choice = Choice::OpenOriginal;
+            dialog->reject();
+        });
+        QObject::connect(cancelBtn, &AdButton::clicked, dialog, [dialog, choice] {
+            *choice = Choice::Cancel;
+            dialog->reject();
+        });
+        QObject::connect(dialog, &AdModal::finished, &q,
+                         [this, target = std::move(target), choice](auto) mutable {
+                             externalEditModal = nullptr;
+                             if (closing)
+                                 return;
+                             if (*choice == Choice::SaveAndOpen) {
+                                 pendingExternalEditor = std::move(target);
+                                 if (!exportContent(ExportOperation::Save))
+                                     pendingExternalEditor.reset();
+                             } else if (*choice == Choice::OpenOriginal) {
+                                 launchExternalEditorNow(target, currentFilePath);
+                             }
+                         });
+        dialog->setOpen(true);
+        dialog->setInitialFocusWidget(saveAndOpenBtn);
+        saveAndOpenBtn->setFocus();
+    }
+    void checkExternalFileModified() {
+        if (closing || loading || cropBusy || exporter.busy() || currentFilePath.isEmpty() ||
+            !diskFileStamp.valid || confirmation || flattenConfirmation || externalEditModal ||
+            externalReloadModal)
+            return;
+        const QFileInfo info(currentFilePath);
+        if (!info.exists() || !info.isFile())
+            return;
+        if (info.lastModified() == diskFileStamp.lastModified && info.size() == diskFileStamp.size)
+            return;
+        diskFileStamp = {info.lastModified(), info.size(), true};
+        if (!q.dirty()) {
+            filmstripDirPath.clear();
+            q.presentFile(currentFilePath);
+            return;
+        }
+        auto* dialog = modal_window::createConfirmation(&q, surface->window());
+        dialog->setObjectName(QStringLiteral("snowViewExternalReloadModal"));
+        externalReloadModal = dialog;
+        dialog->setWindowTitle(
+            QCoreApplication::translate("ImageEditingWindow", "File changed on disk"));
+        dialog->setText(QCoreApplication::translate(
+            "ImageEditingWindow",
+            "The image file was modified by another application. Reload it from disk and discard "
+            "your unsaved changes?"));
+        dialog->setAcceptText(QCoreApplication::translate("ImageEditingWindow", "Reload"));
+        dialog->setRejectText(
+            QCoreApplication::translate("ImageEditingWindow", "Keep current edits"));
+        QObject::connect(dialog, &AdModal::finished, &q, [this](auto code) {
+            externalReloadModal = nullptr;
+            if (!closing && code == AdModal::DialogCode::Accepted && !currentFilePath.isEmpty()) {
+                filmstripDirPath.clear();
+                q.presentFile(currentFilePath);
+            }
+        });
+        dialog->setOpen(true);
+    }
+    // SnowView Rev0.3: ask confirmation before flattening annotations when running base-raster
+    // transforms/crop/adjust, keeping the pre-flatten vector layer undoable for 10 commands.
+    void translateFlattenConfirmation() {
+        if (!flattenConfirmation)
+            return;
+        flattenConfirmation->setWindowTitle(
+            QCoreApplication::translate("ImageEditingWindow", "Flatten annotations?"));
+        flattenConfirmation->setText(QCoreApplication::translate(
+            "ImageEditingWindow",
+            "This action applies to the flattened image. Existing annotations will be merged into "
+            "the image and can still be undone back to editable layers within the next 10 "
+            "commands."));
+        flattenConfirmation->setAcceptText(
+            QCoreApplication::translate("ImageEditingWindow", "Flatten and continue"));
+        flattenConfirmation->setRejectText(
+            QCoreApplication::translate("ImageEditingWindow", "Cancel"));
+    }
+    void confirmAnnotationFlattenThen(std::function<void(bool flatten)> action) {
+        if (document.image().isNull() || loading || cropBusy || closing)
+            return;
+        if (!document.runtime().hasDocumentContent()) {
+            action(false);
+            return;
+        }
+        if (confirmation || flattenConfirmation)
+            return;
+        auto* dialog = modal_window::createConfirmation(&q, surface->window());
+        dialog->setObjectName(QStringLiteral("snowViewFlattenConfirmModal"));
+        flattenConfirmation = dialog;
+        translateFlattenConfirmation();
+        QObject::connect(dialog, &AdModal::finished, &q,
+                         [this, action = std::move(action)](auto code) {
+                             flattenConfirmation = nullptr;
+                             if (!closing && code == AdModal::DialogCode::Accepted)
+                                 action(true);
+                         });
+        dialog->setOpen(true);
+        if (dialog->acceptButton()) {
+            dialog->acceptButton()->setAutoDefault(true);
+            dialog->acceptButton()->setDefault(true);
+        }
+        if (dialog->rejectButton()) {
+            dialog->rejectButton()->setAutoDefault(false);
+            dialog->rejectButton()->setDefault(false);
+        }
+    }
+    void runBaseTransform(std::function<QImage(const QImage&)> transform) {
+        confirmAnnotationFlattenThen([this, transform = std::move(transform)](bool flatten) {
+            const QImage base = flatten ? document.renderFlattenedBaseImage() : document.image();
+            if (base.isNull())
+                return;
+            QImage next = transform(base);
+            if (next.isNull())
+                return;
+            if (flatten)
+                document.applyFlattenedBaseImage(std::move(next));
+            else
+                document.applyBaseImage(std::move(next));
+        });
+    }
+    void flipImage(bool horizontal) {
+        runBaseTransform([horizontal](const QImage& base) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            return base.flipped(horizontal ? Qt::Horizontal : Qt::Vertical);
+#else
+            return base.mirrored(horizontal, !horizontal);
+#endif
+        });
+    }
+    void rotateImage(bool clockwise) {
+        runBaseTransform([clockwise](const QImage& base) {
+            QTransform transform;
+            transform.rotate(clockwise ? 90 : -90);
+            return base.transformed(transform);
+        });
+    }
+    // SnowView Rev0.3 (1.6.5-0.3): color & lightness adjustments apply directly to baseImage
+    // beneath live annotations without flattening or showing a flatten modal.
+    void applyColorBaseTransform(const std::function<QImage(const QImage&)>& transform) {
+        if (document.image().isNull() || loading || cropBusy || closing)
+            return;
+        if (adjustActive)
+            exitAdjustMode(false);
+        if (filterActive)
+            exitFilterMode(false);
+        QImage next = transform(document.image());
+        if (!next.isNull())
+            document.applyBaseImage(std::move(next));
+    }
+    void autoEnhanceImage() {
+        applyColorBaseTransform([](const QImage& base) { return snowViewAutoEnhancedImage(base); });
+    }
+    void syncAdjustButtonState() {
+        if (!adjustButton)
+            return;
+        adjustButton->setChecked(adjustActive);
+        adjustButton->setButtonStyle(adjustActive ? AdButton::ButtonStyle::Solid
+                                                  : AdButton::ButtonStyle::Text);
+        adjustButton->setAccentRole(adjustActive ? AdButton::AccentRole::Primary
+                                                 : AdButton::AccentRole::Neutral);
+    }
+    void syncFilterButtonState() {
+        if (!grayscaleButton)
+            return;
+        grayscaleButton->setChecked(filterActive);
+        grayscaleButton->setButtonStyle(filterActive ? AdButton::ButtonStyle::Solid
+                                                     : AdButton::ButtonStyle::Text);
+        grayscaleButton->setAccentRole(filterActive ? AdButton::AccentRole::Primary
+                                                    : AdButton::AccentRole::Neutral);
+    }
+    void resetAdjustSliders() {
+        for (int i = 0; i < 4; ++i) {
+            if (auto* slider = adjustSliders[static_cast<std::size_t>(i)]) {
+                const QSignalBlocker blocker(slider);
+                slider->setValue(0);
+            }
+            if (auto* label = adjustValueLabels[static_cast<std::size_t>(i)])
+                label->setText(QStringLiteral("0"));
+        }
+        applyAdjustPreviewNow();
+    }
+    void scheduleAdjustPreview() {
+        if (!adjustActive)
+            return;
+        adjustPreviewTimer.start();
+    }
+    void applyAdjustPreviewNow() {
+        if (!adjustActive || adjustPreviewBase.isNull())
+            return;
+        const int b = adjustSliders[0] ? qRound(adjustSliders[0]->value()) : 0;
+        const int c = adjustSliders[1] ? qRound(adjustSliders[1]->value()) : 0;
+        const int s = adjustSliders[2] ? qRound(adjustSliders[2]->value()) : 0;
+        const int sh = adjustSliders[3] ? qRound(adjustSliders[3]->value()) : 0;
+        if (b == 0 && c == 0 && s == 0 && sh == 0) {
+            document.clearPreviewImage();
+            return;
+        }
+        document.setPreviewImage(snowViewAdjustedImage(adjustPreviewBase, b, c, s, sh));
+    }
+    void exitAdjustMode(bool apply) {
+        if (!adjustActive)
+            return;
+        adjustPreviewTimer.stop();
+        const QImage base = std::move(adjustBaseImage);
+        const int b = adjustSliders[0] ? qRound(adjustSliders[0]->value()) : 0;
+        const int c = adjustSliders[1] ? qRound(adjustSliders[1]->value()) : 0;
+        const int s = adjustSliders[2] ? qRound(adjustSliders[2]->value()) : 0;
+        const int sh = adjustSliders[3] ? qRound(adjustSliders[3]->value()) : 0;
+        adjustActive = false;
+        adjustBaseImage = {};
+        adjustPreviewBase = {};
+        document.clearPreviewImage();
+        syncAdjustButtonState();
+        syncTaskPaneVisibility();
+        if (apply && !base.isNull() && (b != 0 || c != 0 || s != 0 || sh != 0)) {
+            const QImage adjusted = snowViewAdjustedImage(base, b, c, s, sh);
+            if (!adjusted.isNull())
+                document.applyBaseImage(adjusted);
+        }
+        canvas->setFocus();
+    }
+    void toggleAdjustMode() {
+        if (loading || cropBusy || document.image().isNull())
+            return;
+        if (adjustActive) {
+            exitAdjustMode(false);
+            return;
+        }
+        if (filterActive)
+            exitFilterMode(false);
+        const QImage base = document.image();
+        if (base.isNull())
+            return;
+        if (canvas->mode() == ImageEditingCanvas::Mode::CropRect ||
+            canvas->mode() == ImageEditingCanvas::Mode::CropRows ||
+            canvas->mode() == ImageEditingCanvas::Mode::CropColumns)
+            drawing(ImageEditingCanvas::Mode::Pan);
+        if (session)
+            session->deactivate();
+        cancelColorSampling();
+        stack->setCurrentWidget(canvas);
+        adjustBaseImage = base;
+        const int maxSide = std::max(base.width(), base.height());
+        adjustPreviewBase =
+            maxSide > 1600 ? base.scaled(1600, 1600, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                           : base;
+        adjustActive = true;
+        resetAdjustSliders();
+        syncAdjustButtonState();
+        syncTaskPaneVisibility();
+        if (adjustSliders[0])
+            adjustSliders[0]->setFocus();
+    }
+    void refreshFilterThumbnails(const QImage& source) {
+        if (source.isNull())
+            return;
+        const QImage thumb =
+            source.scaled(108, 60, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        for (std::size_t i = 0; i < filterButtons.size(); ++i) {
+            if (!filterButtons[i])
+                continue;
+            filterButtons[i]->setPreviewImage(
+                snowViewApplyColorFilter(thumb, static_cast<SnowViewColorFilterPreset>(i), 100));
+        }
+    }
+    void syncFilterCardsUi() {
+        for (std::size_t i = 0; i < filterButtons.size(); ++i) {
+            if (filterButtons[i])
+                filterButtons[i]->setChecked(
+                    filterActive && static_cast<SnowViewColorFilterPreset>(i) == filterPreset);
+        }
+    }
+    void selectFilterPreset(SnowViewColorFilterPreset preset) {
+        filterPreset = preset;
+        syncFilterCardsUi();
+        if (filterIntensitySlider && qRound(filterIntensitySlider->value()) == 0) {
+            const QSignalBlocker blocker(filterIntensitySlider);
+            filterIntensitySlider->setValue(100);
+            if (filterIntensityValueLabel)
+                filterIntensityValueLabel->setText(QStringLiteral("100%"));
+        }
+        applyFilterPreviewNow();
+    }
+    void resetFilterPane() {
+        filterPreset = SnowViewColorFilterPreset::Grayscale;
+        if (filterIntensitySlider) {
+            const QSignalBlocker blocker(filterIntensitySlider);
+            filterIntensitySlider->setValue(100);
+        }
+        if (filterIntensityValueLabel)
+            filterIntensityValueLabel->setText(QStringLiteral("100%"));
+        syncFilterCardsUi();
+        applyFilterPreviewNow();
+    }
+    void scheduleFilterPreview() {
+        if (!filterActive)
+            return;
+        filterPreviewTimer.start();
+    }
+    void applyFilterPreviewNow() {
+        if (!filterActive || filterPreviewBase.isNull())
+            return;
+        const int intensity = filterIntensitySlider ? qRound(filterIntensitySlider->value()) : 100;
+        if (intensity <= 0) {
+            document.clearPreviewImage();
+            return;
+        }
+        document.setPreviewImage(
+            snowViewApplyColorFilter(filterPreviewBase, filterPreset, intensity));
+    }
+    void exitFilterMode(bool apply) {
+        if (!filterActive)
+            return;
+        filterPreviewTimer.stop();
+        const QImage base = std::move(filterBaseImage);
+        const auto preset = filterPreset;
+        const int intensity = filterIntensitySlider ? qRound(filterIntensitySlider->value()) : 100;
+        filterActive = false;
+        filterBaseImage = {};
+        filterPreviewBase = {};
+        document.clearPreviewImage();
+        syncFilterCardsUi();
+        syncFilterButtonState();
+        syncTaskPaneVisibility();
+        if (apply && !base.isNull() && intensity > 0) {
+            const QImage filtered = snowViewApplyColorFilter(base, preset, intensity);
+            if (!filtered.isNull())
+                document.applyBaseImage(filtered);
+        }
+        canvas->setFocus();
+    }
+    void toggleFilterMode() {
+        if (loading || cropBusy || document.image().isNull())
+            return;
+        if (filterActive) {
+            exitFilterMode(false);
+            return;
+        }
+        if (adjustActive)
+            exitAdjustMode(false);
+        const QImage base = document.image();
+        if (base.isNull())
+            return;
+        if (canvas->mode() == ImageEditingCanvas::Mode::CropRect ||
+            canvas->mode() == ImageEditingCanvas::Mode::CropRows ||
+            canvas->mode() == ImageEditingCanvas::Mode::CropColumns)
+            drawing(ImageEditingCanvas::Mode::Pan);
+        if (session)
+            session->deactivate();
+        cancelColorSampling();
+        stack->setCurrentWidget(canvas);
+        filterBaseImage = base;
+        const int maxSide = std::max(base.width(), base.height());
+        filterPreviewBase =
+            maxSide > 1600 ? base.scaled(1600, 1600, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                           : base;
+        refreshFilterThumbnails(filterPreviewBase);
+        filterActive = true;
+        resetFilterPane();
+        syncFilterButtonState();
+        syncTaskPaneVisibility();
+        if (filterButtons[0])
+            filterButtons[0]->setFocus();
+    }
     void undo(bool redo) {
         if (cropBusy || loading)
             return;
+        if (adjustActive)
+            exitAdjustMode(false);
+        if (filterActive)
+            exitFilterMode(false);
         if (session && session->active()) {
             if (session->tableModeActive()) {
                 if (redo)
@@ -941,6 +3477,8 @@ struct ImageEditingWindow::Impl {
                     session->undoTextEdit();
             }
         } else {
+            if (canvas->mode() == ImageEditingCanvas::Mode::CropRect)
+                drawing(ImageEditingCanvas::Mode::Pan);
             static_cast<void>(canvas->resetEditingStatePreservingTool());
             auto transition = std::make_shared<ImageEditingDocument::HistoryTransition>(
                 document.historyTransition(redo));
@@ -1031,9 +3569,18 @@ void ImageEditingWindow::Impl::syncRecognitionDisplay() {
     const bool showFiltered = showImage && !session->showOriginalImage();
     canvas->setRecognitionDisplay(recognitionVisible, !recognitionVisible || showImage,
                                   showFiltered);
-    zoomToolbar->setVisible(!recognitionVisible || showImage);
-    if (showImage)
-        zoomToolbar->raise();
+    const bool showToolbar = !document.image().isNull() && (!recognitionVisible || showImage);
+    imageToolbar->setVisible(showToolbar);
+    if (showToolbar)
+        imageToolbar->raise();
+    if (cropButton)
+        cropButton->setEnabled(!recognitionVisible);
+    if (adjustButton)
+        adjustButton->setEnabled(!recognitionVisible);
+    if (grayscaleButton)
+        grayscaleButton->setEnabled(!recognitionVisible);
+    if (autoEnhanceButton)
+        autoEnhanceButton->setEnabled(!recognitionVisible);
     fit->setEnabled(!recognitionVisible || showImage);
     actual->setEnabled(!recognitionVisible || showImage);
 }
@@ -1094,8 +3641,8 @@ ScreenshotRecognitionWindow* ImageEditingWindow::Impl::ensureRecognitionView() {
             return routeRecognitionViewportEvent(watched, event);
         });
         recognitionView->setTextSelectionFocusPreserver([this](QWidget* widget) {
-            return widget && (widget->window() == floating || widget == zoomToolbar ||
-                              zoomToolbar->isAncestorOf(widget));
+            return widget && (widget->window() == floating || widget == imageToolbar ||
+                              imageToolbar->isAncestorOf(widget));
         });
         QObject::connect(recognitionView, &ScreenshotRecognitionWindow::resultPageChanged, &q,
                          [this] { syncRecognitionDisplay(); });
@@ -1440,6 +3987,8 @@ bool ImageEditingWindow::Impl::exportContent(ExportOperation operation,
                                 QString error) {
         if (!lifetime || closing)
             return;
+        if (!success)
+            pendingExternalEditor.reset();
         if (operation == ExportOperation::Upload)
             palette->setCloudUploadBusy(false);
         if (success && !checkpoint.isEmpty()) {
@@ -1533,7 +4082,7 @@ bool ImageEditingWindow::Impl::exportContent(ExportOperation operation,
     QByteArray checkpoint;
     bool recognitionContent = false;
     if (recognition &&
-        (operation == ExportOperation::Save || operation == ExportOperation::QuickSave)) {
+        (operation == ExportOperation::Save || operation == ExportOperation::SaveAs)) {
         auto snapshot = recognition->fileExportSnapshot();
         if (!lifetime || !recognition || recognition != session)
             return false;
@@ -1572,8 +4121,26 @@ bool ImageEditingWindow::Impl::exportContent(ExportOperation operation,
     if (!lifetime || closing)
         return false;
     palette->setCloudUploadBusy(operation == ExportOperation::Upload);
+    ImageEditingExportController::SaveOptions saveOptions;
+    if ((operation == ExportOperation::Save || operation == ExportOperation::SaveAs) &&
+        !recognitionContent) {
+        if (operation == ExportOperation::Save && currentFilePath.isEmpty())
+            operation = ExportOperation::SaveAs;
+        saveOptions.initialFilePath = currentFilePath;
+        saveOptions.directOverwrite =
+            (operation == ExportOperation::Save && !currentFilePath.isEmpty());
+        saveOptions.fileSaved = [this, lifetime](const QString& savedPath) {
+            if (!lifetime || closing || savedPath.isEmpty())
+                return;
+            currentFilePath = savedPath;
+            captureDiskFileStamp(savedPath);
+            refreshSavedFilmstripEntry(savedPath);
+            if (auto pending = std::exchange(pendingExternalEditor, std::nullopt))
+                launchExternalEditorNow(*pending, savedPath);
+        };
+    }
     exporter.start(operation, std::move(content), surface->window(), floating,
-                   completion(std::move(checkpoint), recognitionContent));
+                   completion(std::move(checkpoint), recognitionContent), std::move(saveOptions));
     return true;
 }
 
@@ -1589,6 +4156,10 @@ void ImageEditingWindow::presentEmpty() {
     auto& d = *m_impl;
     if (d.closing || !d.document.image().isNull())
         return;
+    // SnowView Rev0.1: no file backs the empty state.
+    d.currentFilePath.clear();
+    d.diskFileStamp = {};
+    d.refreshFilmstrip();
     ++d.loadGeneration;
     d.cancelLoading();
     d.errorSource = nullptr;
@@ -1639,6 +4210,13 @@ void ImageEditingWindow::paste() {
         return;
     auto* clipboard = QApplication::clipboard();
     auto paths = ScreenshotClipboardContentReader::localImageFilePaths(clipboard->mimeData());
+    // SnowView Rev0.1: pasted pixels have no backing file; pasted files re-enter
+    // through presentFile and set the path there.
+    if (paths.isEmpty()) {
+        d.currentFilePath.clear();
+        d.diskFileStamp = {};
+        d.refreshFilmstrip();
+    }
     auto reservation = reserveImageStitchingImport(0);
     bool rejected = !reservation;
     std::optional<ScreenshotClipboardContentSnapshot> snapshot;
@@ -1759,6 +4337,10 @@ void ImageEditingWindow::presentFile(QString path) {
     auto& d = *m_impl;
     if (d.closing)
         return;
+    // SnowView Rev0.1: remember the opened file and show its folder in the filmstrip.
+    d.currentFilePath = path;
+    d.captureDiskFileStamp(path);
+    d.refreshFilmstrip();
     const auto generation = ++d.loadGeneration;
     d.cancelLoading();
     d.errorSource = nullptr;
@@ -1803,6 +4385,16 @@ void ImageEditingWindow::present(ImageEditingSource source) {
     auto& d = *m_impl;
     if (d.closing)
         return;
+    if (d.adjustActive)
+        d.exitAdjustMode(false);
+    if (d.filterActive)
+        d.exitFilterMode(false);
+    if (d.cropFlattenPending) {
+        d.cropFlattenPending = false;
+        d.cropFlattenSource = {};
+        d.document.clearPreviewImage();
+        d.canvas->setCanvasContentVisible(true);
+    }
     d.errorSource = nullptr;
     const auto generation = ++d.loadGeneration;
     d.cancelLoading();
@@ -1892,6 +4484,10 @@ void ImageEditingWindow::presentSource(ScreenshotExportSource source, QString or
     auto& d = *m_impl;
     if (d.closing)
         return;
+    // SnowView Rev0.1: captures and other in-memory sources have no backing file.
+    d.currentFilePath.clear();
+    d.diskFileStamp = {};
+    d.refreshFilmstrip();
     const auto generation = ++d.loadGeneration;
     d.cancelLoading();
     d.setLoading(true);
@@ -2032,6 +4628,12 @@ bool ImageEditingWindow::preparePendingEdits(bool requireCanvasCommit) {
     if (m_impl->closing)
         return false;
     const QPointer<ImageEditingWindow> lifetime(this);
+    if (m_impl->adjustActive)
+        m_impl->exitAdjustMode(false);
+    if (m_impl->filterActive)
+        m_impl->exitFilterMode(false);
+    if (m_impl->canvas->mode() == ImageEditingCanvas::Mode::CropRect)
+        m_impl->drawing(ImageEditingCanvas::Mode::Pan);
     const bool canvasPrepared = m_impl->canvas->resetEditingStatePreservingTool();
     if (!lifetime || m_impl->closing || (requireCanvasCommit && !canvasPrepared))
         return false;
@@ -2092,7 +4694,27 @@ void ImageEditingWindow::shutdown() {
     const QPointer<ImageEditingWindow> lifetime(this);
     auto& d = *m_impl;
     const QPointer<AdModal> confirmation = d.confirmation;
+    const QPointer<AdModal> flattenConfirmation = d.flattenConfirmation;
+    const QPointer<AdModal> externalEditModal = d.externalEditModal;
+    const QPointer<AdModal> externalReloadModal = d.externalReloadModal;
     d.closing = true;
+    d.pendingExternalEditor.reset();
+    d.adjustPreviewTimer.stop();
+    d.adjustActive = false;
+    d.adjustBaseImage = {};
+    d.adjustPreviewBase = {};
+    d.filterPreviewTimer.stop();
+    d.filterActive = false;
+    d.filterBaseImage = {};
+    d.filterPreviewBase = {};
+    d.cropFlattenPending = false;
+    d.cropFlattenSource = {};
+    if (flattenConfirmation)
+        flattenConfirmation->reject();
+    if (externalEditModal)
+        externalEditModal->reject();
+    if (externalReloadModal)
+        externalReloadModal->reject();
     d.dropHint->hide();
     if (d.fileDialog) {
         d.fileDialog->reject();
@@ -2114,6 +4736,7 @@ void ImageEditingWindow::shutdown() {
         return;
     d.cancelLoading();
     d.cropJob.cancel();
+    d.filmstripQueue.cancel();
     d.exporter.cancel();
     if (!lifetime)
         return;
@@ -2133,14 +4756,37 @@ void ImageEditingWindow::shutdown() {
         d.modal->setOpen(false);
 }
 bool ImageEditingWindow::eventFilter(QObject* object, QEvent* event) {
+    if (m_impl && m_impl->filmstrip &&
+        (object == m_impl->filmstrip || object == m_impl->filmstrip->viewport()) &&
+        event->type() == QEvent::Wheel) {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        if (auto* hbar = m_impl->filmstrip->horizontalScrollBar()) {
+            const int pixelStep =
+                wheel->pixelDelta().x() != 0 ? wheel->pixelDelta().x() : wheel->pixelDelta().y();
+            const int angleStep =
+                wheel->angleDelta().x() != 0 ? wheel->angleDelta().x() : wheel->angleDelta().y();
+            const int delta = pixelStep != 0 ? pixelStep : qRound(angleStep / 120.0 * 72.0);
+            if (delta != 0) {
+                hbar->setValue(hbar->value() - delta);
+                wheel->accept();
+                return true;
+            }
+        }
+    }
     if (m_impl && object == m_impl->floating && event->type() == QEvent::Close) {
         event->ignore();
         requestClose();
         return true;
     }
-    if (m_impl && object == m_impl->canvas && m_impl->colorEvent(event)) {
-        event->accept();
-        return true;
+    if (m_impl && object == m_impl->canvas) {
+        if (event->type() == QEvent::Resize) {
+            m_impl->placeImageToolbar();
+            m_impl->placeToolbar();
+        }
+        if (m_impl->colorEvent(event)) {
+            event->accept();
+            return true;
+        }
     }
     if (m_impl && object == m_impl->surface) {
         auto& d = *m_impl;
@@ -2173,6 +4819,7 @@ bool ImageEditingWindow::eventFilter(QObject* object, QEvent* event) {
         }
         if (event->type() == QEvent::Resize) {
             d.dropHint->setGeometry(d.surface->rect());
+            d.placeImageToolbar();
             d.placeToolbar();
         }
         if (event->type() == QEvent::LanguageChange)
@@ -2181,8 +4828,11 @@ bool ImageEditingWindow::eventFilter(QObject* object, QEvent* event) {
             event->type() == QEvent::DevicePixelRatioChange ||
             event->type() == QEvent::ScreenChangeInternal)
             QTimer::singleShot(0, this, [this] {
-                if (!m_impl->closing)
+                if (!m_impl->closing) {
+                    m_impl->updateFilmstripMetrics();
+                    m_impl->placeImageToolbar();
                     m_impl->placeToolbar();
+                }
             });
     }
     if (m_impl && object == m_impl->editorWindow) {
@@ -2194,7 +4844,10 @@ bool ImageEditingWindow::eventFilter(QObject* object, QEvent* event) {
                    event->type() == QEvent::Show || event->type() == QEvent::WindowStateChange ||
                    event->type() == QEvent::ScreenChangeInternal ||
                    event->type() == QEvent::DevicePixelRatioChange) {
+            m_impl->placeImageToolbar();
             m_impl->placeToolbar();
+        } else if (event->type() == QEvent::WindowActivate) {
+            m_impl->checkExternalFileModified();
         }
     }
     return QObject::eventFilter(object, event);

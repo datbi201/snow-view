@@ -37,6 +37,8 @@
 #include "snow_shot/presentation/screenshotclipboardcontent.h"
 #include "snow_draw_engine_qt/snow_canvas_image.h"
 #include <QTextEdit>
+#include <QListWidget>
+#include <QScrollBar>
 #include <QWheelEvent>
 #include <QMouseEvent>
 #include <QTranslator>
@@ -49,6 +51,10 @@
 #include <QPainter>
 #include "widgets/button.h"
 #include "widgets/color_picker.h"
+#include "widgets/context_menu.h"
+#include "widgets/input_number.h"
+#include "widgets/slider.h"
+#include <QAction>
 #include "snow_shot/presentation/screenshotrecognitionsessioncontroller.h"
 #include "snow_shot/presentation/screenshotrecognitionwindow.h"
 #include "recognition_attachment_test_access.h"
@@ -410,9 +416,9 @@ void verifyScrollingSourceImport() {
     }
 }
 void mouse(QWidget* widget, QEvent::Type type, QPointF position, Qt::MouseButton button,
-           Qt::MouseButtons buttons) {
+           Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
     QMouseEvent event(type, position, widget->mapToGlobal(position.toPoint()), button, buttons,
-                      Qt::NoModifier);
+                      modifiers);
     QApplication::sendEvent(widget, &event);
 }
 void verifyLinearPreviewScaling() {
@@ -558,11 +564,9 @@ void verifyRecognitionOverlayViewport() {
     const auto previousCloud = cloud.settings();
     const auto previousDirectory = output.imageSaveDirectory();
     const auto previousFormat = output.imageFormat();
-    const auto previousName = output.autoSaveFilenameFormat();
     const auto restoreOutput = qScopeGuard([&] {
         output.setImageSaveDirectory(previousDirectory);
         output.setImageFormat(previousFormat);
-        output.setAutoSaveFilenameFormat(previousName);
         cloud.setSettings(previousCloud);
     });
     QTemporaryDir directory;
@@ -616,10 +620,9 @@ void verifyRecognitionOverlayViewport() {
         action();
         awaitCondition([&] { return completed == expected; }, "image output completes once");
     };
-    const auto save = [&](const QString& name) {
-        require(output.setAutoSaveFilenameFormat(name), "choose a unique test output filename");
-        invoke([&] { window.palette()->quickSaveRequested(); });
-        return QImage(directory.filePath(name + QStringLiteral(".png")));
+    const auto save = [&](const QString&) {
+        invoke([&] { window.palette()->cloudUploadRequested(); });
+        return QImage::fromData(server.body);
     };
     window.palette()->ocrRequested();
     const auto bounds = window.document()->bounds();
@@ -757,8 +760,9 @@ void verifyRecognitionFeedback(snow_shot::presentation::ImageEditingSource origi
     const QString downloadKey = QStringLiteral("imageEditingModelDownload");
     const QString statusKey = QStringLiteral("imageEditingRecognitionStatus");
     DeferredOcr provider;
-    ImageEditingWindow window(
-        {[&] { return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr}; }});
+    ImageEditingWindow window({[&] {
+        return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr};
+    }});
     original.flattened = true;
     window.present(original);
     require(!statusMessage(window),
@@ -855,8 +859,9 @@ void verifyRecognitionFeedback(snow_shot::presentation::ImageEditingSource origi
     oversized.image = QImage(3840, 2161, QImage::Format_ARGB32_Premultiplied);
     oversized.image.fill(Qt::transparent);
     oversized.canvasRect = QRectF(QPointF(), QSizeF(oversized.image.size()));
-    ImageEditingWindow limited(
-        {[&] { return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr}; }});
+    ImageEditingWindow limited({[&] {
+        return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr};
+    }});
     limited.present(oversized);
     limited.palette()->ocrRequested();
     auto* warning = editorMessage(limited, statusKey);
@@ -876,28 +881,46 @@ void verifyCanvasToolbar(snow_shot::presentation::ImageEditingSource original) {
     QApplication::processEvents();
     auto* canvas = window.canvas();
     auto* editor = canvas->window();
-    auto* toolbar = canvas->findChild<QWidget*>(QStringLiteral("imageEditingCanvasToolbar"));
+    auto* toolbar = canvas->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
+    auto* crop = canvas->findChild<AdButton*>(QStringLiteral("snowViewCrop"));
+    auto* flipH = canvas->findChild<AdButton*>(QStringLiteral("snowViewFlipHorizontal"));
+    auto* adjust = canvas->findChild<AdButton*>(QStringLiteral("snowViewAdjust"));
     auto* fit = canvas->findChild<AdButton*>(QStringLiteral("imageEditingFit"));
     auto* actual = canvas->findChild<AdButton*>(QStringLiteral("imageEditingActualSize"));
+    auto* editWith = canvas->findChild<AdButton*>(QStringLiteral("snowViewEditWith"));
     auto* hint = canvas->findChild<CanvasStatusReadout*>(QStringLiteral("imageEditingZoom"));
     require(hint && hint->isHidden() && !hint->dismissalTimer()->isActive(),
             "opening an image must fit it without flashing a scale readout");
+    require(window.modal()->windowTitle() == QStringLiteral("Snow Shot"),
+            "editor window title defaults to Snow Shot");
     require(toolbar && toolbar->parentWidget() == canvas && !toolbar->isWindow() &&
-                toolbar->isVisible() && fit && actual && fit->parentWidget() == toolbar &&
-                actual->parentWidget() == toolbar,
-            "zoom actions float together over the image canvas");
-    require(fit->text().isEmpty() && fit->iconRef().isValid() && fit->size() == QSize(26, 26) &&
-                fit->toolTip() == QStringLiteral("Fit image to window") &&
-                actual->text().isEmpty() && actual->iconRef().isValid() &&
-                actual->size() == fit->size() &&
-                actual->toolTip() == QStringLiteral("View at actual size (100%)"),
-            "zoom actions use the compact segmentation toolbar presentation");
-    for (auto* action : {fit, actual})
+                toolbar->isVisible() && crop && flipH && adjust && fit && actual && editWith &&
+                crop->parentWidget() == toolbar && flipH->parentWidget() == toolbar &&
+                adjust->parentWidget() == toolbar && fit->parentWidget() == toolbar &&
+                actual->parentWidget() == toolbar && editWith->parentWidget() == toolbar,
+            "transform, crop, adjust, zoom, and edit-with actions share one top toolbar over the "
+            "image canvas");
+    require(
+        fit->text().isEmpty() && fit->iconRef().isValid() && fit->size() == QSize(48, 48) &&
+            fit->toolTip() == QStringLiteral("Fit image to window") && actual->text().isEmpty() &&
+            actual->iconRef().isValid() && actual->size() == fit->size() &&
+            actual->toolTip() == QStringLiteral("View at actual size (100%)") &&
+            crop->text().isEmpty() && crop->iconRef().isValid() && crop->size() == fit->size() &&
+            crop->isCheckable() && crop->toolTip() == QStringLiteral("Crop image (C)") &&
+            editWith->text().isEmpty() && editWith->iconRef().isValid() &&
+            editWith->size() == fit->size() && editWith->toolTip() == QStringLiteral("Edit with"),
+        "unified canvas actions use the enlarged 48x48 toolbar presentation");
+    for (auto* action : {crop, fit, actual, editWith})
         require(action->buttonStyle() == AdButton::ButtonStyle::Text &&
                     action->sizeClass() == AdButton::SizeClass::Small &&
                     action->focusPolicy() == Qt::StrongFocus &&
                     action->accessibleName() == action->toolTip(),
-                "canvas zoom actions retain keyboard focus and accessible labels");
+                "unified canvas actions retain keyboard focus and accessible labels");
+    require(
+        !window.palette()->findChild<AdButton*>(QStringLiteral("screenshotQuickSaveButton")) &&
+            window.palette()->findChild<AdButton*>(QStringLiteral("screenshotSaveButton")) &&
+            window.palette()->findChild<AdButton*>(QStringLiteral("screenshotSaveAsFileButton")),
+        "floating palette removes Quick save and exposes both Save and Save As");
     require(!window.palette()->window()->findChild<AdButton*>(QStringLiteral("imageEditingFit")) &&
                 !window.palette()->window()->findChild<AdButton*>(
                     QStringLiteral("imageEditingActualSize")),
@@ -908,10 +931,10 @@ void verifyCanvasToolbar(snow_shot::presentation::ImageEditingSource original) {
         require(canvas->rect().contains(toolbar->geometry()) &&
                     std::abs(QRectF(toolbar->geometry()).center().x() -
                              QRectF(canvas->rect()).center().x()) <= .5 &&
-                    canvas->height() - toolbar->geometry().bottom() - 1 == 16,
-                "zoom toolbar stays centered with the segmentation toolbar bottom inset");
+                    toolbar->geometry().top() == 16,
+                "unified image toolbar stays centered at the top inset");
     };
-    for (const QSize size : {QSize(1100, 720), QSize(900, 600), QSize(540, 300)}) {
+    for (const QSize size : {QSize(1100, 720), QSize(900, 600), QSize(640, 420)}) {
         editor->resize(size);
         QApplication::processEvents();
         requireAnchored();
@@ -959,12 +982,16 @@ void verifyCanvasToolbar(snow_shot::presentation::ImageEditingSource original) {
     EditorTranslator translator;
     QApplication::installTranslator(&translator);
     QApplication::processEvents();
-    require(fit->toolTip() == QStringLiteral("[translated] Fit image to window") &&
+    require(window.modal()->windowTitle() == QStringLiteral("[translated] Snow Shot") &&
+                crop->toolTip() == QStringLiteral("[translated] Crop image (C)") &&
+                crop->accessibleName() == crop->toolTip() &&
+                fit->toolTip() == QStringLiteral("[translated] Fit image to window") &&
                 fit->accessibleName() == fit->toolTip() &&
                 actual->toolTip() == QStringLiteral("[translated] View at actual size (100%)") &&
                 actual->accessibleName() == actual->toolTip() && actual->text().isEmpty() &&
                 actual->size() == fit->size(),
-            "floating zoom labels retranslate while icon buttons retain their compact size");
+            "unified toolbar labels and Snow Shot window title retranslate while icon buttons "
+            "retain 48x48 size");
     requireAnchored();
     QApplication::removeTranslator(&translator);
     editor->resize(900, 600);
@@ -974,6 +1001,644 @@ void verifyCanvasToolbar(snow_shot::presentation::ImageEditingSource original) {
                 "save floating zoom toolbar visual inspection artifact");
     window.shutdown();
     require(!toolbar->isVisible(), "closing the editor hides the canvas zoom toolbar");
+}
+void verifyPhotoshopCropMode(snow_shot::presentation::ImageEditingSource original) {
+    using namespace snow_shot::presentation;
+    using adqt::widgets::AdButton;
+    using adqt::widgets::AdInputNumber;
+    using adqt::widgets::AdSlider;
+    ImageEditingWindow window;
+    window.present(original);
+    QApplication::processEvents();
+    auto* canvas = window.canvas();
+    auto* editorWindow = canvas->window();
+    auto* topToolbar = canvas->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
+    auto* cropButton = canvas->findChild<AdButton*>(QStringLiteral("snowViewCrop"));
+    auto* taskPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewTaskPane"));
+    auto* cropPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewCropPane"));
+    auto* ratioFree = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropFree"));
+    auto* ratio1x1 = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCrop1x1"));
+    auto* angleSlider = taskPane->findChild<AdSlider*>(QStringLiteral("snowViewCropAngleSlider"));
+    auto* angleInput =
+        taskPane->findChild<AdInputNumber*>(QStringLiteral("snowViewCropAngleInput"));
+    auto* fillAuto = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropFillAuto"));
+    auto* fillWhite = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropFillWhite"));
+    auto* fillEmpty = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropFillTransparent"));
+    auto* resetButton = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropReset"));
+    auto* cancelButton = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropCancel"));
+    auto* applyButton = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropApply"));
+    auto* sizeLabel = taskPane->findChild<QLabel*>(QStringLiteral("snowViewCropSizeLabel"));
+    require(topToolbar && cropButton && taskPane && cropPane && ratioFree && ratio1x1 &&
+                angleSlider && angleInput && fillAuto && fillWhite && fillEmpty && resetButton &&
+                cancelButton && applyButton && sizeLabel && !taskPane->isVisible(),
+            "right-side crop Task Pane initializes hidden with aspect, 1-degree angle, and fill "
+            "controls");
+    require(qRound(angleInput->singleStep()) == 1 && qRound(angleInput->minimum()) == -180 &&
+                qRound(angleInput->maximum()) == 180 && qRound(angleSlider->minimum()) == -45 &&
+                qRound(angleSlider->maximum()) == 45,
+            "crop angle controls enforce 1-degree step precision");
+
+    cropButton->click();
+    QApplication::processEvents();
+    require(canvas->mode() == ImageEditingCanvas::Mode::CropRect && cropButton->isChecked() &&
+                taskPane->isVisible() && cropPane->isVisible() &&
+                canvas->cropPixelRect() == original.image.rect() &&
+                canvas->cropAngleDegrees() == 0 &&
+                taskPane->mapToGlobal(QPoint(0, 0)).x() >=
+                    canvas->mapToGlobal(QPoint(canvas->width(), 0)).x() - 1,
+            "entering crop opens docked right Task Pane beside canvas with full box at 0 degrees");
+
+    ratio1x1->click();
+    QApplication::processEvents();
+    const QRect square = canvas->cropPixelRect();
+    require(square.width() == 10 && square.height() == 10 && square.left() == 1,
+            "1:1 preset centers a maximal square inside 12x10 source");
+
+    angleInput->setValue(1);
+    QApplication::processEvents();
+    require(canvas->cropAngleDegrees() == 1 && qRound(angleSlider->value()) == 1 &&
+                canvas->cropPixelRect() == square,
+            "1-degree rotation tilts underlying image while keeping crop frame size invariant");
+    angleSlider->setValue(-5);
+    QApplication::processEvents();
+    require(canvas->cropAngleDegrees() == -5 && qRound(angleInput->value()) == -5 &&
+                canvas->cropPixelRect() == square,
+            "angle slider rotates underlying image by integer degrees and syncs numeric input");
+
+    resetButton->click();
+    QApplication::processEvents();
+    require(canvas->cropPixelRect() == original.image.rect() && canvas->cropAngleDegrees() == 0 &&
+                qRound(angleInput->value()) == 0 && ratioFree->isChecked(),
+            "reset restores Free preset, 0-degree angle, and full image crop box");
+
+    // Drag outside TopRight corner to rotate underlying image clockwise by +7 degrees.
+    const auto viewPos = [&](QPointF pixelPos) {
+        const QPointF rel(pixelPos.x() / double(original.image.width()),
+                          pixelPos.y() / double(original.image.height()));
+        const QPointF canvasPt(original.canvasRect.left() + rel.x() * original.canvasRect.width(),
+                               original.canvasRect.top() + rel.y() * original.canvasRect.height());
+        return canvas->canvasToViewTransform().map(canvasPt);
+    };
+    const QPointF centerView = viewPos(QPointF(6.0, 5.0));
+    const QPointF rotStart = viewPos(QPointF(12.0, 0.0)) + QPointF(16.0, -16.0);
+    const QPointF rotEnd = centerView + QTransform().rotate(7.0).map(rotStart - centerView);
+    mouse(canvas, QEvent::MouseButtonPress, rotStart, Qt::LeftButton, Qt::LeftButton,
+          Qt::NoModifier);
+    mouse(canvas, QEvent::MouseMove, rotEnd, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    mouse(canvas, QEvent::MouseButtonRelease, rotEnd, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::processEvents();
+    require(canvas->cropAngleDegrees() == 7 && qRound(angleInput->value()) == 7 &&
+                qRound(angleSlider->value()) == 7 &&
+                canvas->cropPixelRect() == original.image.rect(),
+            "outer-corner drag rotates image by 1-degree precision without shrinking crop frame");
+    angleInput->setValue(0);
+    QApplication::processEvents();
+    resetButton->click();
+    QApplication::processEvents();
+
+    // Drag the BottomRight handle inward while holding Alt for symmetric center scaling.
+    const QPointF brStart = viewPos(QPointF(12.0, 10.0));
+    const QPointF brTarget = viewPos(QPointF(10.0, 8.0));
+    mouse(canvas, QEvent::MouseButtonPress, brStart, Qt::LeftButton, Qt::LeftButton,
+          Qt::AltModifier);
+    mouse(canvas, QEvent::MouseMove, brTarget, Qt::NoButton, Qt::LeftButton, Qt::AltModifier);
+    mouse(canvas, QEvent::MouseButtonRelease, brTarget, Qt::LeftButton, Qt::NoButton,
+          Qt::AltModifier);
+    QApplication::processEvents();
+    const QRect altCropped = canvas->cropPixelRect();
+    require(altCropped.width() < 12 && altCropped.height() < 10 && altCropped.left() > 0 &&
+                altCropped.top() > 0,
+            "Alt+handle drag scales crop box symmetrically from center");
+
+    QKeyEvent cancelKey(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(canvas, &cancelKey);
+    QApplication::processEvents();
+    require(canvas->mode() == ImageEditingCanvas::Mode::Pan && !taskPane->isVisible() &&
+                !cropButton->isChecked() && window.document()->image() == original.image &&
+                !window.dirty(),
+            "Esc cancels crop and hides Task Pane without modifying the document");
+
+    cropButton->click();
+    QApplication::processEvents();
+    ratioFree->click();
+    mouse(canvas, QEvent::MouseButtonPress, brStart, Qt::LeftButton, Qt::LeftButton,
+          Qt::NoModifier);
+    mouse(canvas, QEvent::MouseMove, brTarget, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    mouse(canvas, QEvent::MouseButtonRelease, brTarget, Qt::LeftButton, Qt::NoButton,
+          Qt::NoModifier);
+    QApplication::processEvents();
+    const QRect expected = canvas->cropPixelRect();
+    require(expected.width() >= 9 && expected.width() <= 11 && expected.height() >= 7 &&
+                expected.height() <= 9,
+            "corner handle drag resizes crop box toward target pixel");
+    applyButton->click();
+    awaitCondition([&] { return canvas->mode() == ImageEditingCanvas::Mode::Pan; },
+                   "Apply exits crop mode");
+    require(!taskPane->isVisible() && !cropButton->isChecked() && window.dirty() &&
+                window.document()->image().size() == expected.size(),
+            "Apply commits a rectangular crop of exact dimensions");
+    for (int y = 0; y < expected.height(); ++y)
+        for (int x = 0; x < expected.width(); ++x)
+            require(window.document()->image().pixel(x, y) ==
+                        original.image.pixel(expected.left() + x, expected.top() + y),
+                    "cropped image preserves exact source pixels");
+    require(window.document()->undo() && window.document()->image() == original.image &&
+                !window.dirty(),
+            "Undo reverses crop in a single history step");
+    require(window.document()->redo() && window.document()->image().size() == expected.size() &&
+                window.dirty(),
+            "Redo reapplies crop");
+
+    // Verify extending crop box beyond source bounds: White for JPG/White, transparent for
+    // PNG/Empty.
+    const QImage preExtended = window.document()->image();
+    const auto viewPosCurrent = [&](QPointF pixelPos) {
+        const QSize curSz = window.document()->image().size();
+        const QRectF bounds = window.document()->bounds();
+        return canvas->canvasToViewTransform().map(
+            QPointF(bounds.left() + (pixelPos.x() / curSz.width()) * bounds.width(),
+                    bounds.top() + (pixelPos.y() / curSz.height()) * bounds.height()));
+    };
+    cropButton->click();
+    QApplication::processEvents();
+    const QPointF curBr = viewPosCurrent(QPointF(preExtended.width(), preExtended.height()));
+    const QPointF widerBr =
+        viewPosCurrent(QPointF(preExtended.width() + 4.0, preExtended.height() + 4.0));
+    mouse(canvas, QEvent::MouseButtonPress, curBr, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    mouse(canvas, QEvent::MouseMove, widerBr, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    mouse(canvas, QEvent::MouseButtonRelease, widerBr, Qt::LeftButton, Qt::NoButton,
+          Qt::NoModifier);
+    QApplication::processEvents();
+    const QRect extendedRect = canvas->cropPixelRect();
+    require(extendedRect.width() > preExtended.width() &&
+                extendedRect.height() > preExtended.height(),
+            "crop handle can expand freely beyond original image bounds");
+    fillWhite->click();
+    QApplication::processEvents();
+    applyButton->click();
+    awaitCondition([&] { return canvas->mode() == ImageEditingCanvas::Mode::Pan; },
+                   "White-filled extended crop commits");
+    require(window.document()->image().size() == extendedRect.size() &&
+                window.document()->image().pixelColor(
+                    extendedRect.width() - 1, extendedRect.height() - 1) == QColor(Qt::white),
+            "extended crop fills outer region with white when White is active");
+    require(window.document()->undo() && window.document()->image() == preExtended,
+            "Undo reverses extended White crop cleanly");
+
+    cropButton->click();
+    QApplication::processEvents();
+    const QPointF curBr2 = viewPosCurrent(QPointF(preExtended.width(), preExtended.height()));
+    const QPointF widerBr2 =
+        viewPosCurrent(QPointF(preExtended.width() + 4.0, preExtended.height() + 4.0));
+    mouse(canvas, QEvent::MouseButtonPress, curBr2, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    mouse(canvas, QEvent::MouseMove, widerBr2, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    mouse(canvas, QEvent::MouseButtonRelease, widerBr2, Qt::LeftButton, Qt::NoButton,
+          Qt::NoModifier);
+    QApplication::processEvents();
+    fillEmpty->click();
+    QApplication::processEvents();
+    applyButton->click();
+    awaitCondition([&] { return canvas->mode() == ImageEditingCanvas::Mode::Pan; },
+                   "Transparent extended crop commits");
+    require(window.document()
+                    ->image()
+                    .pixelColor(extendedRect.width() - 1, extendedRect.height() - 1)
+                    .alpha() == 0,
+            "extended crop leaves outer region transparent when Empty/PNG is active");
+    require(window.document()->undo() && window.document()->image() == preExtended,
+            "Undo reverses transparent extended crop cleanly");
+
+    // Verify rotating underlying image by +5 degrees under an upright crop frame.
+    const QImage preRotated = window.document()->image();
+    cropButton->click();
+    QApplication::processEvents();
+    angleInput->setValue(5);
+    QApplication::processEvents();
+    const QSize rotatedSize = canvas->cropPixelRect().size();
+    require(rotatedSize == preRotated.size() && canvas->cropAngleDegrees() == 5,
+            "5-degree image rotation preserves exact upright crop frame size");
+    applyButton->click();
+    awaitCondition([&] { return canvas->mode() == ImageEditingCanvas::Mode::Pan; },
+                   "Apply commits rotated-image crop");
+    require(window.dirty() && window.document()->image().size() == rotatedSize &&
+                window.document()->image() != preRotated,
+            "rotated-image crop commits transformed raster cleanly");
+    require(window.document()->undo() && window.document()->image() == preRotated,
+            "Undo restores prior image after rotated crop");
+    window.shutdown();
+}
+void verifyAnnotationFlattenConfirmAndTenStepUndo(
+    snow_shot::presentation::ImageEditingSource original) {
+    using namespace snow_shot::presentation;
+    using adqt::widgets::AdButton;
+    ImageEditingWindow window;
+    window.present(original);
+    QApplication::processEvents();
+    auto* canvas = window.canvas();
+    auto* flipH = canvas->findChild<AdButton*>(QStringLiteral("snowViewFlipHorizontal"));
+    require(flipH && !window.document()->runtime().hasDocumentContent(),
+            "flatten test starts without vector annotations");
+    const QByteArray tx = window.document()->runtime().applyAnnotationTransaction(QByteArrayLiteral(
+        R"({"version":1,"operations":[{"type":"rectangle","bounds":[1,1,4,4]}]})"));
+    require(!tx.isEmpty() && window.document()->runtime().hasDocumentContent(),
+            "added live vector annotation before transform");
+    const QImage preFlattenImage = window.document()->image();
+
+    flipH->click();
+    QApplication::processEvents();
+    auto* flattenModal =
+        window.findChild<adqt::widgets::AdModal*>(QStringLiteral("snowViewFlattenConfirmModal"));
+    require(flattenModal && flattenModal->isOpen() &&
+                window.document()->image() == preFlattenImage &&
+                window.document()->runtime().hasDocumentContent(),
+            "transform with annotations asks confirmation before flattening");
+    flattenModal->reject();
+    awaitCondition(
+        [&] {
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            return !window.findChild<adqt::widgets::AdModal*>(
+                QStringLiteral("snowViewFlattenConfirmModal"));
+        },
+        "rejecting flatten dismisses confirmation");
+    require(window.document()->image() == preFlattenImage &&
+                window.document()->runtime().hasDocumentContent(),
+            "cancelling flatten confirmation leaves vector annotations and image intact");
+
+    flipH->click();
+    QApplication::processEvents();
+    flattenModal =
+        window.findChild<adqt::widgets::AdModal*>(QStringLiteral("snowViewFlattenConfirmModal"));
+    require(flattenModal && flattenModal->isOpen(), "flatten confirmation reopens cleanly");
+    flattenModal->accept();
+    awaitCondition([&] { return window.document()->image() != preFlattenImage; },
+                   "accepting confirmation flattens and flips base image");
+    require(!window.document()->runtime().hasDocumentContent() && window.document()->canUndo(),
+            "post-flatten state has empty vector runtime and undoable flatten checkpoint");
+
+    // Apply 10 subsequent commands and verify Undo still returns to live editable vector layer.
+    for (int i = 0; i < 10; ++i) {
+        QImage flipped = window.document()->image().flipped(Qt::Vertical);
+        require(window.document()->applyBaseImage(std::move(flipped)),
+                "apply post-flatten command within 10-step retention window");
+    }
+    for (int i = 0; i < 10; ++i)
+        require(window.document()->undo(), "undo post-flatten command inside 10-step window");
+    require(window.document()->canUndo() && window.document()->undo(),
+            "undo across flatten boundary after 10 commands");
+    require(window.document()->runtime().hasDocumentContent() &&
+                window.document()->image() == preFlattenImage,
+            "undo across flatten boundary restores live editable vector annotations and image");
+    require(window.document()->redo() && !window.document()->runtime().hasDocumentContent() &&
+                window.document()->image() != preFlattenImage,
+            "redo steps forward back to flattened transformed image");
+
+    // Exceed 10 post-flatten commands and confirm vector checkpoint expires cleanly beyond 10.
+    for (int i = 0; i < 11; ++i) {
+        QImage toggled = window.document()->image().flipped(Qt::Horizontal);
+        require(window.document()->applyBaseImage(std::move(toggled)),
+                "apply command exceeding 10-step retention limit");
+    }
+    for (int i = 0; i < 11; ++i)
+        require(window.document()->undo(), "undo all 11 post-flatten commands");
+    require(!window.document()->canUndo() && !window.document()->runtime().hasDocumentContent(),
+            "pre-flatten vector checkpoint expires once post-flatten depth exceeds 10 commands");
+    window.shutdown();
+}
+void verifyAdjustTaskPaneLivePreview(snow_shot::presentation::ImageEditingSource original) {
+    using namespace snow_shot::presentation;
+    using adqt::widgets::AdButton;
+    using adqt::widgets::AdSlider;
+    ImageEditingWindow window;
+    window.present(original);
+    QApplication::processEvents();
+    auto* canvas = window.canvas();
+    auto* editorWindow = canvas->window();
+    auto* adjustButton = canvas->findChild<AdButton*>(QStringLiteral("snowViewAdjust"));
+    auto* taskPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewTaskPane"));
+    auto* adjustPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewAdjustPane"));
+    auto* brightness =
+        taskPane->findChild<AdSlider*>(QStringLiteral("snowViewAdjustBrightnessSlider"));
+    auto* cancelBtn = taskPane->findChild<AdButton*>(QStringLiteral("snowViewAdjustCancel"));
+    auto* applyBtn = taskPane->findChild<AdButton*>(QStringLiteral("snowViewAdjustApply"));
+    require(adjustButton && taskPane && adjustPane && brightness && cancelBtn && applyBtn &&
+                !taskPane->isVisible(),
+            "Adjust right Task Pane controls exist and start hidden");
+
+    adjustButton->click();
+    QApplication::processEvents();
+    require(taskPane->isVisible() && adjustPane->isVisible() && adjustButton->isChecked() &&
+                editorWindow->findChildren<QDialog*>().isEmpty(),
+            "Adjust opens right-side Task Pane inline without a separate modal QDialog");
+
+    brightness->setValue(50);
+    awaitCondition([&] { return window.document()->hasPreviewImage(); },
+                   "Adjust slider updates live preview directly on main canvas");
+    require(window.document()->displayImage() != original.image &&
+                window.document()->image() == original.image && !window.dirty(),
+            "live Adjust preview updates display without mutating document history or dirty");
+
+    cancelBtn->click();
+    QApplication::processEvents();
+    require(!taskPane->isVisible() && !adjustButton->isChecked() &&
+                !window.document()->hasPreviewImage() &&
+                window.document()->image() == original.image && !window.dirty(),
+            "Cancel clears live Adjust preview and closes right Task Pane cleanly");
+
+    adjustButton->click();
+    QApplication::processEvents();
+    brightness->setValue(30);
+    awaitCondition([&] { return window.document()->hasPreviewImage(); },
+                   "Adjust slider activates live preview before Apply");
+    applyBtn->click();
+    QApplication::processEvents();
+    require(!taskPane->isVisible() && !window.document()->hasPreviewImage() &&
+                window.document()->image() != original.image && window.dirty(),
+            "Apply commits full-res adjustment, clears transient preview, and marks dirty");
+    require(window.document()->undo() && window.document()->image() == original.image &&
+                !window.dirty(),
+            "Undo reverses committed Adjust edit cleanly");
+
+    // Color & lightness edits apply directly under annotations without flattening or prompting.
+    const QByteArray tx = window.document()->runtime().applyAnnotationTransaction(QByteArrayLiteral(
+        R"({"version":1,"operations":[{"type":"rectangle","bounds":[1,1,4,4]}]})"));
+    require(!tx.isEmpty() && window.document()->runtime().hasDocumentContent(),
+            "added live annotation before non-flattening Adjust");
+    adjustButton->click();
+    QApplication::processEvents();
+    require(
+        !window.findChild<adqt::widgets::AdModal*>(QStringLiteral("snowViewFlattenConfirmModal")) &&
+            taskPane->isVisible() && adjustPane->isVisible(),
+        "Adjust opens immediately beneath annotations without flatten confirmation modal");
+    brightness->setValue(40);
+    awaitCondition([&] { return window.document()->hasPreviewImage(); },
+                   "Adjust live preview activates beneath live annotations");
+    applyBtn->click();
+    QApplication::processEvents();
+    require(window.document()->image() != original.image &&
+                window.document()->runtime().hasDocumentContent(),
+            "Adjust updates base image while keeping vector annotations intact");
+    auto* autoEnhance = canvas->findChild<AdButton*>(QStringLiteral("snowViewAutoEnhance"));
+    require(autoEnhance, "Auto enhance action exists on enlarged image toolbar");
+    const QImage preEnhance = window.document()->image();
+    autoEnhance->click();
+    QApplication::processEvents();
+    require(
+        !window.findChild<adqt::widgets::AdModal*>(QStringLiteral("snowViewFlattenConfirmModal")) &&
+            window.document()->runtime().hasDocumentContent() &&
+            window.document()->image() != preEnhance,
+        "Auto enhance adjusts base image under annotations without flattening");
+    window.shutdown();
+}
+void verifyColorFilterPresetsAndEdgeSnapping(snow_shot::presentation::ImageEditingSource original) {
+    using namespace snow_shot::presentation;
+    using adqt::widgets::AdButton;
+    using adqt::widgets::AdSlider;
+    ImageEditingWindow window;
+    window.present(original);
+    QApplication::processEvents();
+    auto* canvas = window.canvas();
+    auto* editorWindow = canvas->window();
+    auto* filterBtn = canvas->findChild<AdButton*>(QStringLiteral("snowViewGrayscale"));
+    auto* taskPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewTaskPane"));
+    auto* filterPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewFilterPane"));
+    auto* intensitySlider =
+        taskPane->findChild<AdSlider*>(QStringLiteral("snowViewFilterIntensitySlider"));
+    auto* applyFilterBtn = taskPane->findChild<AdButton*>(QStringLiteral("snowViewFilterApply"));
+    require(filterBtn && taskPane && filterPane && intensitySlider && applyFilterBtn,
+            "Color filters button and right Task Pane exist");
+
+    const std::array<const char*, 10> presetNames = {
+        "snowViewFilterGrayscale", "snowViewFilterBwContrast", "snowViewFilterSepia",
+        "snowViewFilterNostalgia", "snowViewFilterVintage",    "snowViewFilterWarm",
+        "snowViewFilterCool",      "snowViewFilterFade",       "snowViewFilterVivid",
+        "snowViewFilterNegative"};
+    std::array<QAbstractButton*, 10> presetCards{};
+    for (std::size_t i = 0; i < presetNames.size(); ++i) {
+        presetCards[i] = taskPane->findChild<QAbstractButton*>(QString::fromLatin1(presetNames[i]));
+        require(presetCards[i], "all 10 color filter preset cards exist");
+    }
+
+    const QByteArray tx = window.document()->runtime().applyAnnotationTransaction(QByteArrayLiteral(
+        R"({"version":1,"operations":[{"type":"rectangle","bounds":[1,1,4,4]}]})"));
+    require(!tx.isEmpty() && window.document()->runtime().hasDocumentContent(),
+            "added live annotation before color filter");
+
+    filterBtn->click();
+    QApplication::processEvents();
+    require(
+        !window.findChild<adqt::widgets::AdModal*>(QStringLiteral("snowViewFlattenConfirmModal")) &&
+            taskPane->isVisible() && filterPane->isVisible() && filterBtn->isChecked() &&
+            qRound(intensitySlider->value()) == 100,
+        "Color filters opens Task Pane beneath live annotations without flatten warning");
+    awaitCondition([&] { return window.document()->hasPreviewImage(); },
+                   "default Grayscale filter previews live");
+
+    const QImage grayscalePreview = window.document()->displayImage();
+    presetCards[2]->click(); // Sepia
+    QApplication::processEvents();
+    require(window.document()->displayImage() != grayscalePreview,
+            "switching preset to Sepia updates live canvas preview");
+    presetCards[9]->click(); // Negative
+    intensitySlider->setValue(60);
+    awaitCondition([&] { return window.document()->displayImage() != grayscalePreview; },
+                   "Negative preset with 60% intensity previews live");
+
+    applyFilterBtn->click();
+    QApplication::processEvents();
+    require(!taskPane->isVisible() && !window.document()->hasPreviewImage() &&
+                window.document()->image() != original.image &&
+                window.document()->runtime().hasDocumentContent(),
+            "applying filter commits base image while preserving editable annotations");
+    require(window.document()->undo() && window.document()->image() == original.image &&
+                window.document()->runtime().hasDocumentContent(),
+            "Undo reverses applied color filter cleanly without touching annotations");
+
+    // Verify 4-edge drag-snapping and horizontal/vertical orientation switching on imageToolbar.
+    auto* imageToolbar = canvas->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
+    auto* dragHandle =
+        imageToolbar->findChild<QWidget*>(QStringLiteral("canvasActionToolbarDragHandle"));
+    require(imageToolbar && dragHandle && imageToolbar->width() > imageToolbar->height(),
+            "enlarged image toolbar has drag handle and starts horizontal");
+    const auto dragHandleTo = [&](const QPoint& canvasTarget) {
+        const QPoint localStart = dragHandle->rect().center();
+        const QPoint globalStart = dragHandle->mapToGlobal(localStart);
+        const QPoint globalEnd = canvas->mapToGlobal(canvasTarget);
+        const QPoint delta = globalEnd - globalStart;
+        QMouseEvent press(QEvent::MouseButtonPress, localStart, globalStart, Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(dragHandle, &press);
+        QMouseEvent move(QEvent::MouseMove, localStart + delta, globalEnd, Qt::NoButton,
+                         Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(dragHandle, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, localStart + delta, globalEnd,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(dragHandle, &release);
+        QApplication::processEvents();
+    };
+    dragHandleTo(QPoint(12, canvas->height() / 2));
+    require(imageToolbar->height() > imageToolbar->width() && imageToolbar->x() == 16,
+            "dragging image toolbar to left edge snaps vertically at left margin");
+    dragHandleTo(QPoint(canvas->width() - 12, canvas->height() / 2));
+    require(imageToolbar->height() > imageToolbar->width() &&
+                imageToolbar->geometry().right() == canvas->rect().right() - 16,
+            "dragging image toolbar to right edge snaps vertically at right margin");
+    dragHandleTo(QPoint(canvas->width() / 2, canvas->height() - 12));
+    require(imageToolbar->width() > imageToolbar->height() &&
+                imageToolbar->geometry().bottom() == canvas->rect().bottom() - 16,
+            "dragging image toolbar to bottom edge snaps horizontally at bottom margin");
+    dragHandleTo(QPoint(canvas->width() / 2, 16));
+    require(imageToolbar->width() > imageToolbar->height() && imageToolbar->y() == 16,
+            "dragging image toolbar back to top edge restores horizontal top snap");
+    window.shutdown();
+}
+void verifySaveDefaultsToCurrentFilePath() {
+    using namespace snow_shot::presentation;
+    QTemporaryDir dir;
+    require(dir.isValid(), "save default temp dir");
+    const QString filePath = dir.filePath(QStringLiteral("report.photo.v2.jpg"));
+    QImage sample(24, 18, QImage::Format_ARGB32);
+    sample.fill(QColor(40, 120, 200));
+    require(sample.save(filePath, "JPG"), "write initial JPG sample for save test");
+
+    ImageEditingWindow window;
+    bool loadDone = false;
+    bool loadOk = false;
+    QObject::connect(&window, &ImageEditingWindow::loaded, &window, [&](bool ok) {
+        loadDone = true;
+        loadOk = ok;
+    });
+    window.presentFile(filePath);
+    awaitCondition([&] { return loadDone && loadOk; }, "load file for Save dialog default test");
+
+    snow_shot::storage::ScreenshotSettings settings;
+    const QString previousDialogMode = settings.saveAsFileDialog();
+    const auto restoreSettings =
+        qScopeGuard([&] { static_cast<void>(settings.setSaveAsFileDialog(previousDialogMode)); });
+    const bool nativeDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreNative = qScopeGuard(
+        [&] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled); });
+
+    static_cast<void>(settings.setSaveAsFileDialog(QStringLiteral("system")));
+
+    // 1) Save As (Ctrl+Shift+S) must open ScreenshotSaveAsFileDialog with quality/compression
+    // options pre-filled with the original file path and format, even if dialog setting is system.
+    QKeyEvent saveAsKey(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+    QApplication::sendEvent(window.canvas(), &saveAsKey);
+    QApplication::processEvents();
+    auto* customModal =
+        window.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(customModal && customModal->isOpen() && customModal->contentWidget(),
+            "Ctrl+Shift+S Save As opens ScreenshotSaveAsFileDialog regardless of system setting");
+    auto* dirEdit =
+        customModal->contentWidget()->findChild<QLineEdit*>(QStringLiteral("saveDirectoryInput"));
+    auto* nameEdit =
+        customModal->contentWidget()->findChild<QLineEdit*>(QStringLiteral("saveFilenameInput"));
+    require(dirEdit && nameEdit &&
+                QDir::cleanPath(dirEdit->text()) == QDir::cleanPath(dir.path()) &&
+                nameEdit->text() == QStringLiteral("report.photo.v2"),
+            "Save As dialog pre-fills original directory and stem");
+    customModal->reject();
+    QApplication::processEvents();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    // 2) Save (Ctrl+S) overwrites the backing file directly without opening any modal/dialog.
+    auto* rotateCw = window.canvas()->findChild<adqt::widgets::AdButton*>(
+        QStringLiteral("snowViewRotateClockwise"));
+    require(rotateCw, "rotate clockwise button exists for Save overwrite test");
+    rotateCw->click();
+    QApplication::processEvents();
+    require(window.dirty() && window.document()->image().size() == QSize(18, 24),
+            "rotating image marks document dirty and swaps dimensions");
+    QKeyEvent saveKey(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier);
+    QApplication::sendEvent(window.canvas(), &saveKey);
+    awaitCondition([&] { return !window.dirty(); },
+                   "Ctrl+S overwrites original file directly and clears dirty state");
+    require(
+        !window.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal")) &&
+            !window.canvas()->window()->findChild<QFileDialog*>(
+                QStringLiteral("screenshotManualSaveDialog")),
+        "Ctrl+S direct save opens no Save As or native file dialog");
+    const QImage savedDiskImage(filePath);
+    require(!savedDiskImage.isNull() && savedDiskImage.size() == QSize(18, 24),
+            "Ctrl+S writes transformed image directly onto the original file path");
+
+    // 3) Edit with popup menu discovers editors and prompts Save/OpenOriginal/Cancel when dirty.
+    auto* editWith =
+        window.canvas()->findChild<adqt::widgets::AdButton*>(QStringLiteral("snowViewEditWith"));
+    require(editWith, "Edit with button exists on top image toolbar");
+    editWith->click();
+    QApplication::processEvents();
+    auto* editWithMenu =
+        editWith->findChild<adqt::widgets::AdContextMenu*>(QStringLiteral("snowViewEditWithMenu"));
+    require(editWithMenu, "clicking Edit with opens AdContextMenu");
+    auto* chooseApp =
+        editWithMenu->findChild<QAction*>(QStringLiteral("snowViewEditWithChooseApp"));
+    require(chooseApp, "Edit with menu includes Choose another app...");
+    rotateCw->click();
+    QApplication::processEvents();
+    require(window.dirty(), "image becomes dirty before Edit with dirty-prompt test");
+    chooseApp->trigger();
+    QApplication::processEvents();
+    auto* editSaveModal =
+        window.findChild<adqt::widgets::AdModal*>(QStringLiteral("snowViewEditWithSaveModal"));
+    auto* editSaveFooter = editSaveModal ? editSaveModal->footerWidget() : nullptr;
+    require(
+        editSaveModal && editSaveModal->isOpen() && editSaveFooter &&
+            editSaveFooter->findChild<adqt::widgets::AdButton*>(
+                QStringLiteral("snowViewEditWithSaveAndOpen")) &&
+            editSaveFooter->findChild<adqt::widgets::AdButton*>(
+                QStringLiteral("snowViewEditWithOpenOriginal")) &&
+            editSaveFooter->findChild<adqt::widgets::AdButton*>(
+                QStringLiteral("snowViewEditWithCancel")),
+        "Edit with prompts Save and open / Open original / Cancel when image has unsaved edits");
+    editSaveFooter->findChild<adqt::widgets::AdButton*>(QStringLiteral("snowViewEditWithCancel"))
+        ->click();
+    QApplication::processEvents();
+    window.shutdown();
+}
+void verifySnowViewFilmstripAndWheel() {
+    using namespace snow_shot::presentation;
+    QTemporaryDir dir;
+    require(dir.isValid(), "filmstrip temp directory");
+    QStringList files;
+    for (int i = 0; i < 14; ++i) {
+        const QString path =
+            dir.filePath(QStringLiteral("%1_frame.%2")
+                             .arg(i, 2, 10, QLatin1Char('0'))
+                             .arg(i % 2 == 0 ? QStringLiteral("png") : QStringLiteral("jpg")));
+        QImage img(48, 32, QImage::Format_ARGB32);
+        img.fill(QColor((i * 31) % 255, (i * 67) % 255, (i * 97) % 255));
+        require(img.save(path, i % 2 == 0 ? "PNG" : "JPG"), "write filmstrip test image");
+        files.append(path);
+    }
+    ImageEditingWindow window;
+    window.presentFile(files.first());
+    QApplication::processEvents();
+    auto* editor = window.canvas()->window();
+    editor->resize(520, 500);
+    QApplication::processEvents();
+    auto* filmstrip = editor->findChild<QListWidget*>(QStringLiteral("snowViewFilmstrip"));
+    require(filmstrip && filmstrip->isVisible() && filmstrip->count() == 14,
+            "filmstrip displays folder siblings including jpg and png");
+    require(filmstrip->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff &&
+                filmstrip->height() >= 86,
+            "filmstrip disables vertical scrollbar and reserves full thumbnail+label height");
+    awaitCondition(
+        [&] {
+            return filmstrip->item(0) && !filmstrip->item(0)->icon().isNull() &&
+                   filmstrip->item(1) && !filmstrip->item(1)->icon().isNull();
+        },
+        "async snow_image filmstrip decodes both PNG and JPG thumbnails");
+    auto* hbar = filmstrip->horizontalScrollBar();
+    require(hbar && hbar->maximum() > 0, "narrow window enables horizontal scrolling in filmstrip");
+    const int beforeScroll = hbar->value();
+    QWheelEvent wheel(QPointF(60, 30), filmstrip->viewport()->mapToGlobal(QPoint(60, 30)), {},
+                      QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(filmstrip->viewport(), &wheel);
+    require(hbar->value() > beforeScroll,
+            "vertical mouse wheel scrolls the filmstrip horizontally");
+    window.shutdown();
 }
 void verifyCropToolHighlight(snow_shot::presentation::ImageEditingWindow& window) {
     using namespace snow_shot::presentation;
@@ -1090,6 +1755,10 @@ void verifyEditingToolbar(snow_shot::presentation::ImageEditingWindow& window) {
     editor->resize(available.width() - 24, available.height() / 3);
     editor->move(available.topLeft() + QPoint(12, 12));
     QApplication::processEvents();
+    auto* surface = window.canvas()->parentWidget();
+    const auto surfaceRect = [&] {
+        return QRect(surface->mapToGlobal(QPoint(0, 0)), surface->size());
+    };
     const auto mainRect = [&] {
         auto* panel = window.palette()->mainPanel();
         return QRect(panel->mapToGlobal(QPoint()), panel->size());
@@ -1097,19 +1766,19 @@ void verifyEditingToolbar(snow_shot::presentation::ImageEditingWindow& window) {
     const auto occupiedRect = [&] {
         return toolbar->occupiedContentRect().translated(toolbar->contentPosition());
     };
-    const auto requireAnchored = [&](bool above = false) {
-        const auto frame = editor->frameGeometry();
+    const auto requireAnchored = [&](bool styleAbove = true) {
+        const QRect anchor = surfaceRect();
         const QRect main = mainRect();
-        require(main.right() == frame.right() + 1,
-                "visible editing toolbar aligns with the window right edge like a pin toolbar");
-        require(above ? main.bottom() == frame.top() - 5 : main.top() == frame.bottom() + 6,
-                "editing toolbar uses the pin toolbar gap without shadow or scroll padding");
+        require(std::abs(QRectF(main).center().x() - QRectF(anchor).center().x()) <= 1.0,
+                "visible editing toolbar centers horizontally over the preview surface");
+        require(anchor.bottom() - main.bottom() == 12,
+                "visible editing toolbar anchors above the filmstrip at the bottom of the surface");
         require(available.contains(occupiedRect()), "all editing toolbar panels fit on screen");
         if (window.palette()->styleToolbarVisible()) {
             auto* style = window.palette()->stylePanel();
             const QRect settings(style->mapToGlobal(QPoint()), style->size());
-            require(above ? settings.bottom() < main.top() : settings.top() > main.bottom(),
-                    "editing sub-toolbars expand away from the editor window");
+            require(styleAbove ? settings.bottom() < main.top() : settings.top() > main.bottom(),
+                    "editing sub-toolbars expand upward away from the filmstrip when room allows");
         }
     };
     requireAnchored();
@@ -1193,25 +1862,29 @@ void verifyEditingToolbar(snow_shot::presentation::ImageEditingWindow& window) {
     window.palette()->setActiveTool(Tool::Move);
     QApplication::processEvents();
 
-    // The collapsed row fits below; opening its settings must reconsider placement
-    // even though the shared native backing window retains exactly the same size.
-    const auto collapsed = toolbar->placementSnapshot().bottom;
-    const int depth =
-        collapsed.occupiedContentRect.bottom() - collapsed.mainToolbarContentRect.top();
-    const int desiredBottom = available.bottom() - depth - 6;
-    editor->move(editor->pos() + QPoint(0, desiredBottom - editor->frameGeometry().bottom()));
+    // When the editor is squished near the top edge so the collapsed row fits inside available
+    // bounds while the upward style panel would clip past the top, opening settings flips downward.
+    editor->resize(available.width() - 24, 120);
+    editor->move(available.left() + 12, available.top() + 8);
     QApplication::processEvents();
-    requireAnchored();
-    const auto below = mainRect();
+    const auto topSnap = toolbar->placementSnapshot().top;
+    const int collapsedHeight = topSnap.mainToolbarContentRect.height();
+    const int expandedDepth =
+        topSnap.mainToolbarContentRect.bottom() - topSnap.occupiedContentRect.top();
+    const int targetSurfaceBottom = available.top() + 12 + (collapsedHeight + expandedDepth) / 2;
+    editor->move(editor->pos() + QPoint(0, targetSurfaceBottom - surfaceRect().bottom()));
+    QApplication::processEvents();
+    requireAnchored(true);
+    const auto collapsedMain = mainRect();
     const auto fixedFrame = toolbar->size();
     window.palette()->setActiveTool(Tool::Shape);
     QApplication::processEvents();
-    requireAnchored(true);
+    requireAnchored(false);
     require(toolbar->size() == fixedFrame, "opening settings preserves the native toolbar frame");
     window.palette()->setActiveTool(Tool::Move);
     QApplication::processEvents();
-    requireAnchored();
-    require(mainRect() == below, "closing settings restores the preferred bottom placement");
+    requireAnchored(true);
+    require(mainRect() == collapsedMain, "closing settings restores the preferred upward anchor");
 
     // Clamp visible panels at monitor edges, including settings wider than a compact main row.
     const auto drawing = snow_shot::storage::ScreenshotToolbarSettings().layout(
@@ -1996,6 +2669,12 @@ void runImageEditingTests() {
         return;
     const auto original = source();
     verifyCanvasToolbar(original);
+    verifyPhotoshopCropMode(original);
+    verifyAnnotationFlattenConfirmAndTenStepUndo(original);
+    verifyAdjustTaskPaneLivePreview(original);
+    verifyColorFilterPresetsAndEdgeSnapping(original);
+    verifySaveDefaultsToCurrentFilePath();
+    verifySnowViewFilmstripAndWheel();
     verifyLoadingFeedback(original);
     verifyRecognitionFeedback(original);
     verifyRecognitionOverlayViewport();
@@ -2382,55 +3061,23 @@ void runImageEditingTests() {
     QApplication::sendEvent(textEditor->viewport(), &textWheel);
     require(textEditor->font() == textFont && ocr.canvas()->zoom() == cameraZoom,
             "recognition controls own wheel input and do not change the drawing camera");
-    QTemporaryDir exportDirectory;
-    const snow_shot::storage::ScreenshotSettings exportSettings;
-    const QString oldDirectory = exportSettings.imageSaveDirectory();
-    require(exportSettings.setImageSaveDirectory(exportDirectory.path()),
-            "configure isolated Quick Save directory");
     int fileExports = 0;
-    bool fileSucceeded = false;
-    QObject::connect(&ocr, &ImageEditingWindow::exportFinished, &ocr, [&](bool success) {
-        ++fileExports;
-        fileSucceeded = success;
-    });
-    ocr.recognition()->setTextDraft(QStringLiteral("Quick Save text"));
-    ocr.palette()->quickSaveRequested();
-    awaitCondition([&] { return fileExports == 1; }, "text Quick Save completes");
-    const auto textFiles =
-        QDir(exportDirectory.path()).entryList({QStringLiteral("*.txt")}, QDir::Files);
-    require(fileSucceeded && textFiles.size() == 1 && !ocr.dirty() && ocr.modal()->isOpen(),
-            "Quick Save uses configured directory, saves the text checkpoint, and stays open");
-    QFile savedText(QDir(exportDirectory.path()).filePath(textFiles.first()));
-    require(savedText.open(QIODevice::ReadOnly) &&
-                savedText.readAll() == QByteArrayLiteral("Quick Save text"),
-            "text Quick Save preserves exact recognition content");
-    savedText.close();
-    require(exportSettings.setImageSaveDirectory(savedText.fileName()),
-            "configure failure fixture");
-    ocr.recognition()->setTextDraft(QStringLiteral("Still unsaved"));
-    ocr.palette()->quickSaveRequested();
-    awaitCondition([&] { return fileExports == 2; }, "failed Quick Save completes");
-    require(!fileSucceeded && ocr.dirty() &&
-                ocr.recognition()->textDraft() == QStringLiteral("Still unsaved"),
-            "failed export preserves the editor and its unsaved content");
-    static_cast<void>(exportSettings.setImageSaveDirectory(oldDirectory));
-    const bool previousNativeDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QObject::connect(&ocr, &ImageEditingWindow::exportFinished, &ocr, [&](bool) { ++fileExports; });
+    ocr.recognition()->setTextDraft(QStringLiteral("Save As text"));
     QTimer::singleShot(0, &ocr, [&] {
-        QPointer<QFileDialog> dialog = ocr.canvas()->window()->findChild<QFileDialog*>();
-        require(dialog, "recognition Save As opens a result dialog");
+        QPointer<adqt::widgets::AdModal> dialog =
+            ocr.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+        require(dialog && dialog->isOpen(), "recognition Save As opens a result dialog");
         ocr.shutdown();
-        if (dialog)
-            dialog->reject();
     });
-    ocr.palette()->saveRequested();
+    ocr.palette()->saveAsRequested();
     awaitCondition([&] { return !ocr.modal()->isOpen(); },
                    "recognition Save As remains nonblocking and can be closed");
-    require(fileExports == 2, "closing during recognition Save As prevents a late export callback");
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previousNativeDialogs);
+    require(fileExports == 0, "closing during recognition Save As prevents a late export callback");
     DeferredOcr provider;
-    ImageEditingWindow fresh(
-        {[&] { return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr}; }});
+    ImageEditingWindow fresh({[&] {
+        return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr};
+    }});
     fresh.present(original);
     fresh.palette()->ocrRequested();
     require(provider.pending.size() == 1, "fresh OCR starts once");
@@ -2600,14 +3247,21 @@ void runImageEditingTests() {
         ++outputCount;
         outputSucceeded = success;
     });
-    require(exportSettings.setImageSaveDirectory(exportDirectory.path()),
+    QTemporaryDir exportDirectory;
+    const snow_shot::storage::ScreenshotSettings exportSettings;
+    const QString oldDirectory = exportSettings.imageSaveDirectory();
+    const bool oldShowSaveResult = exportSettings.showSaveResult();
+    require(exportSettings.setImageSaveDirectory(exportDirectory.path()) &&
+                exportSettings.setShowSaveResult(false),
             "drawing export directory");
-    const bool nativeDialogsDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreExportSettings = qScopeGuard([&] {
+        static_cast<void>(exportSettings.setImageSaveDirectory(oldDirectory));
+        static_cast<void>(exportSettings.setShowSaveResult(oldShowSaveResult));
+    });
     outputs.palette()->saveRequested();
-    auto* saveDialog = outputs.canvas()->window()->findChild<QFileDialog*>(
-        QStringLiteral("screenshotManualSaveDialog"));
-    require(saveDialog, "Save as file uses the existing dialog");
+    auto* saveDialog =
+        outputs.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(saveDialog && saveDialog->isOpen(), "Save on unsaved drawing opens Save As dialog");
     saveDialog->reject();
     awaitCondition([&] { return outputCount == 1; }, "save cancellation completes");
     require(!outputSucceeded && outputs.dirty() && outputs.modal()->isOpen(),
@@ -2615,19 +3269,27 @@ void runImageEditingTests() {
     require(!statusMessage(outputs), "cancelled export dismisses its loading message");
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     outputs.palette()->saveRequested();
-    saveDialog = outputs.canvas()->window()->findChild<QFileDialog*>(
-        QStringLiteral("screenshotManualSaveDialog"));
-    require(saveDialog, "save can retry after cancellation");
+    saveDialog =
+        outputs.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(saveDialog && saveDialog->isOpen() && saveDialog->contentWidget(),
+            "save can retry after cancellation");
+    auto* dirEdit =
+        saveDialog->contentWidget()->findChild<QLineEdit*>(QStringLiteral("saveDirectoryInput"));
+    auto* nameEdit =
+        saveDialog->contentWidget()->findChild<QLineEdit*>(QStringLiteral("saveFilenameInput"));
+    require(dirEdit && nameEdit && saveDialog->acceptButton(), "Save As fields exist");
+    awaitCondition([&] { return saveDialog->acceptButton()->isEnabled(); },
+                   "Save As dialog finishes loading preview");
+    dirEdit->setText(exportDirectory.path());
+    nameEdit->setText(QStringLiteral("editor-result"));
     const auto destination = exportDirectory.filePath(QStringLiteral("editor-result.png"));
-    saveDialog->selectFile(destination);
-    QMetaObject::invokeMethod(saveDialog, "accept", Qt::DirectConnection);
+    saveDialog->acceptButton()->click();
     awaitCondition([&] { return outputCount == 2; }, "manual image save completes");
     require(outputSucceeded && QFileInfo::exists(destination) && !outputs.dirty(),
             "successful save marks only current drawing content saved");
     require(statusMessage(outputs) &&
                 statusMessage(outputs)->type() == adqt::widgets::AdMessage::Type::Success,
             "completed image file export displays a success message");
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogsDisabled);
     require(outputs.document()->crop(Axis::Columns, 1, 2), "print fixture");
     const auto printSize = outputs.document()->image().size();
     outputs.palette()->printRequested();
@@ -2656,10 +3318,20 @@ void runImageEditingTests() {
     require(statusMessage(outputs) &&
                 statusMessage(outputs)->type() == adqt::widgets::AdMessage::Type::Error,
             "failed image export replaces the spinner with an error message");
-    outputs.palette()->quickSaveRequested();
-    awaitCondition([&] { return outputCount == 6; }, "drawing Quick Save completes");
-    require(outputSucceeded && !outputs.dirty() && outputs.modal()->isOpen(),
-            "drawing Quick Save saves the current checkpoint without closing");
+    outputs.palette()->saveRequested();
+    awaitCondition([&] { return outputCount == 6; },
+                   "Save after manual save overwrites the saved path directly");
+    require(outputSucceeded && !outputs.dirty() &&
+                !outputs.findChild<adqt::widgets::AdModal*>(
+                    QStringLiteral("screenshotSaveAsFileModal")),
+            "direct Save overwrites without reopening Save As dialog");
+    outputs.palette()->saveAsRequested();
+    auto* fallbackSaveAs =
+        outputs.findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(fallbackSaveAs && fallbackSaveAs->isOpen(),
+            "Save As always opens the Save As dialog even when a saved path exists");
+    fallbackSaveAs->reject();
+    QApplication::processEvents();
     static_cast<void>(exportSettings.setImageSaveDirectory(oldDirectory));
     outputs.shutdown();
     ImageEditingWindowCoordinator coordinator({});

@@ -564,10 +564,11 @@ void ScreenshotToolbarMainPanel::applyMetrics() {
     referenceWidths.append(kPanelHorizontalMargin);
 
     const int referenceWidth = std::accumulate(referenceWidths.cbegin(), referenceWidths.cend(), 0);
-    const int targetWidth =
-        !hasCallerSizedWidgets() && m_referenceSizeHint.isValid() && !m_referenceSizeHint.isEmpty()
-            ? qMax(1, qRound(m_referenceSizeHint.width() * m_physicalScale))
-            : qMax(1, qRound(referenceWidth * m_physicalScale));
+    const int targetWidth = !qFuzzyCompare(m_physicalScale + 1.0, 2.0) &&
+                                    !hasCallerSizedWidgets() && m_referenceSizeHint.isValid() &&
+                                    !m_referenceSizeHint.isEmpty()
+                                ? qMax(1, qRound(m_referenceSizeHint.width() * m_physicalScale))
+                                : qMax(1, qRound(referenceWidth * m_physicalScale));
     const qreal cumulativeScale =
         referenceWidth > 0 ? static_cast<qreal>(targetWidth) / referenceWidth : m_physicalScale;
     const QVector<int> scaledEdges =

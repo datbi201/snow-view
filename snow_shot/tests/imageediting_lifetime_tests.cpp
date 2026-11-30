@@ -234,8 +234,9 @@ void dirtyCloseCanCancelThenDiscard() {
 
 void coordinatorShutdownDestroysRecognitionSessions() {
     DeferredOcr provider;
-    ImageEditingWindowCoordinator coordinator(
-        {[&] { return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr}; }});
+    ImageEditingWindowCoordinator coordinator({[&] {
+        return ScreenshotPinnedRecognitionProviders{&provider, nullptr, nullptr};
+    }});
     const auto released = std::make_shared<std::atomic_int>(0);
     auto* first = open(coordinator, trackedImage(released));
     first->palette()->ocrRequested();
@@ -360,9 +361,9 @@ void shutdownCancelsManualSaveDialog() {
     QObject::connect(window, &ImageEditingWindow::exportFinished, &coordinator,
                      [&](bool) { ++exports; });
     window->palette()->saveRequested();
-    QPointer<QFileDialog> dialog = window->canvas()->window()->findChild<QFileDialog*>(
-        QStringLiteral("screenshotManualSaveDialog"));
-    require(dialog && dialog->isVisible(), "Save As creates a pending editor-owned file dialog");
+    QPointer<adqt::widgets::AdModal> dialog =
+        window->findChild<adqt::widgets::AdModal*>(QStringLiteral("screenshotSaveAsFileModal"));
+    require(dialog && dialog->isOpen(), "Save As creates a pending editor-owned file dialog");
     coordinator.shutdown();
     awaitCondition([&] { return !dialog && objects.destroyed(); },
                    "shutdown cancels and destroys the pending manual-save dialog");

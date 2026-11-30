@@ -41,10 +41,11 @@ QStringList normalStartupArguments(QStringList arguments) {
     return arguments;
 }
 
-QStringList startupUpdateRelaunchArguments(bool foregroundRequested,
-                                           const QStringList& imagePaths) {
-    return startupUpdateShellArguments(foregroundRequested,
-                                       app::shellImageLaunchArguments(imagePaths));
+QStringList startupUpdateRelaunchArguments(bool foregroundRequested, const QStringList& imagePaths,
+                                           const QStringList& viewImagePaths) {
+    auto fileArguments = app::shellImageLaunchArguments(imagePaths);
+    fileArguments.append(app::shellImageViewLaunchArguments(viewImagePaths));
+    return startupUpdateShellArguments(foregroundRequested, fileArguments);
 }
 
 QStringList startupUpdateShellArguments(bool foregroundRequested,
