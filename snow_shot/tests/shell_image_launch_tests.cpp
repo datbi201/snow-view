@@ -61,10 +61,21 @@ void launchArguments() {
                 !parseShellImageLaunchRequest(secondCopy).requested,
             "a normal launch from another installation retains foreground activation, including "
             "legacy IPC frames that still contain the sender's executable");
+    // SnowView 1.6.9-0.5: positional images open in the viewer (not pinned); documents keep
+    // the upstream pin route.
     const auto forwarded = processLaunchOperands(secondCopy + windowsPaths);
-    require(forwarded == shellImageLaunchArguments(windowsPaths) &&
-                parseShellImageLaunchRequest(forwarded).paths == windowsPaths,
-            "Open with forwards every positional file as a typed operand");
+    require(forwarded == shellImageViewLaunchArguments(windowsPaths) &&
+                parseShellImageLaunchRequest(forwarded).viewPaths == windowsPaths &&
+                parseShellImageLaunchRequest(forwarded).paths.isEmpty(),
+            "Open with forwards every positional image as a typed viewer operand");
+    const QString document = QStringLiteral("C:\docs\report.pdf");
+    require(processLaunchOperands(secondCopy + QStringList{document}) ==
+                shellImageLaunchArguments({document}),
+            "Open with keeps non-image documents on the pin route");
+    const auto viewRequest =
+        parseShellImageLaunchRequest(shellImageViewLaunchArguments(windowsPaths));
+    require(viewRequest.replayArguments == shellImageViewLaunchArguments(windowsPaths),
+            "viewer operands replay with their own flag across updater relaunches");
     require(parseShellImageLaunchRequest(shellImageLaunchArguments(windowsPaths)).paths ==
                 windowsPaths,
             "drive and UNC operands survive forwarding without command-string parsing");

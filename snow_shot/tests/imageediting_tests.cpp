@@ -881,25 +881,43 @@ void verifyCanvasToolbar(snow_shot::presentation::ImageEditingSource original) {
     QApplication::processEvents();
     auto* canvas = window.canvas();
     auto* editor = canvas->window();
-    auto* toolbar = canvas->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
-    auto* crop = canvas->findChild<AdButton*>(QStringLiteral("snowViewCrop"));
-    auto* flipH = canvas->findChild<AdButton*>(QStringLiteral("snowViewFlipHorizontal"));
-    auto* adjust = canvas->findChild<AdButton*>(QStringLiteral("snowViewAdjust"));
-    auto* fit = canvas->findChild<AdButton*>(QStringLiteral("imageEditingFit"));
-    auto* actual = canvas->findChild<AdButton*>(QStringLiteral("imageEditingActualSize"));
-    auto* editWith = canvas->findChild<AdButton*>(QStringLiteral("snowViewEditWith"));
+    auto* toolbar = canvas->window()->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
+    auto* crop = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewCrop"));
+    auto* flipH = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewFlipHorizontal"));
+    auto* adjust = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewAdjust"));
+    auto* fit = canvas->window()->findChild<AdButton*>(QStringLiteral("imageEditingFit"));
+    auto* actual = canvas->window()->findChild<AdButton*>(QStringLiteral("imageEditingActualSize"));
+    auto* editWith = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewEditWith"));
     auto* hint = canvas->findChild<CanvasStatusReadout*>(QStringLiteral("imageEditingZoom"));
     require(hint && hint->isHidden() && !hint->dismissalTimer()->isActive(),
             "opening an image must fit it without flashing a scale readout");
     require(window.modal()->windowTitle() == QStringLiteral("Snow Shot"),
             "editor window title defaults to Snow Shot");
-    require(toolbar && toolbar->parentWidget() == canvas && !toolbar->isWindow() &&
+    auto* save = editor->findChild<AdButton*>(QStringLiteral("snowViewSave"));
+    auto* saveAs = editor->findChild<AdButton*>(QStringLiteral("snowViewSaveAs"));
+    auto* print = editor->findChild<AdButton*>(QStringLiteral("snowViewPrint"));
+    auto* copy = editor->findChild<AdButton*>(QStringLiteral("snowViewCopy"));
+    require(toolbar && !canvas->isAncestorOf(toolbar) && !toolbar->isWindow() &&
                 toolbar->isVisible() && crop && flipH && adjust && fit && actual && editWith &&
-                crop->parentWidget() == toolbar && flipH->parentWidget() == toolbar &&
-                adjust->parentWidget() == toolbar && fit->parentWidget() == toolbar &&
-                actual->parentWidget() == toolbar && editWith->parentWidget() == toolbar,
-            "transform, crop, adjust, zoom, and edit-with actions share one top toolbar over the "
-            "image canvas");
+                save && saveAs && print && copy && crop->parentWidget() == toolbar &&
+                flipH->parentWidget() == toolbar && adjust->parentWidget() == toolbar &&
+                fit->parentWidget() == toolbar && actual->parentWidget() == toolbar &&
+                editWith->parentWidget() == toolbar && save->parentWidget() == toolbar &&
+                saveAs->parentWidget() == toolbar && print->parentWidget() == toolbar &&
+                copy->parentWidget() == toolbar,
+            "1.6.9-0.5: image, zoom and file actions share one docked toolbar beside the canvas");
+    require(toolbar->height() > toolbar->width() &&
+                !toolbar->findChild<QWidget*>(QStringLiteral("canvasActionToolbarDragHandle")),
+            "the docked image toolbar is a fixed vertical column without a drag handle");
+    require(save->y() > fit->y() && saveAs->y() > save->y() && editWith->y() > saveAs->y() &&
+                print->y() > editWith->y() && copy->y() > print->y() &&
+                toolbar->height() - copy->geometry().bottom() < 16,
+            "Save, Save as, Edit with, Print and Copy sit at the bottom of the toolbar");
+    require(save->toolTip() == QStringLiteral("Save (Ctrl+S)") &&
+                saveAs->toolTip() == QStringLiteral("Save as (Ctrl+Shift+S)") &&
+                print->toolTip() == QStringLiteral("Print") &&
+                copy->toolTip() == QStringLiteral("Copy"),
+            "file actions name their shortcuts");
     require(
         fit->text().isEmpty() && fit->iconRef().isValid() && fit->size() == QSize(48, 48) &&
             fit->toolTip() == QStringLiteral("Fit image to window") && actual->text().isEmpty() &&
@@ -916,23 +934,32 @@ void verifyCanvasToolbar(snow_shot::presentation::ImageEditingSource original) {
                     action->focusPolicy() == Qt::StrongFocus &&
                     action->accessibleName() == action->toolTip(),
                 "unified canvas actions retain keyboard focus and accessible labels");
-    require(
-        !window.palette()->findChild<AdButton*>(QStringLiteral("screenshotQuickSaveButton")) &&
-            window.palette()->findChild<AdButton*>(QStringLiteral("screenshotSaveButton")) &&
-            window.palette()->findChild<AdButton*>(QStringLiteral("screenshotSaveAsFileButton")),
-        "floating palette removes Quick save and exposes both Save and Save As");
+    const auto paletteShows = [&](const char* name) {
+        for (auto* button : window.palette()->findChildren<AdButton*>(QString::fromLatin1(name)))
+            if (button->isVisibleTo(window.palette()))
+                return true;
+        return false;
+    };
+    require(!window.palette()->findChild<AdButton*>(QStringLiteral("screenshotQuickSaveButton")) &&
+                !paletteShows("screenshotSaveButton") &&
+                !paletteShows("screenshotSaveAsFileButton"),
+            "the annotation bar no longer shows Quick save, Save or Save As");
     require(!window.palette()->window()->findChild<AdButton*>(QStringLiteral("imageEditingFit")) &&
                 !window.palette()->window()->findChild<AdButton*>(
                     QStringLiteral("imageEditingActualSize")),
             "zoom actions are separate from the drawing toolbar");
     const auto checkpoint = window.document()->checkpoint();
     editor->setMinimumSize(0, 0);
+    auto* column = editor->findChild<QWidget*>(QStringLiteral("snowViewImageToolbarScroll"));
+    require(column && column->isAncestorOf(toolbar), "image toolbar lives in its docked column");
     const auto requireAnchored = [&] {
-        require(canvas->rect().contains(toolbar->geometry()) &&
-                    std::abs(QRectF(toolbar->geometry()).center().x() -
-                             QRectF(canvas->rect()).center().x()) <= .5 &&
-                    toolbar->geometry().top() == 16,
-                "unified image toolbar stays centered at the top inset");
+        auto* work = column->parentWidget();
+        const QRect surface(canvas->parentWidget()->mapTo(work, QPoint()),
+                            canvas->parentWidget()->size());
+        require(column->geometry().top() == 0 && column->height() == work->height() &&
+                    column->geometry().left() == surface.right() + 1 &&
+                    column->geometry().right() == work->rect().right(),
+                "image toolbar stays fixed against the right edge, full height, beside the canvas");
     };
     for (const QSize size : {QSize(1100, 720), QSize(900, 600), QSize(640, 420)}) {
         editor->resize(size);
@@ -1012,8 +1039,8 @@ void verifyPhotoshopCropMode(snow_shot::presentation::ImageEditingSource origina
     QApplication::processEvents();
     auto* canvas = window.canvas();
     auto* editorWindow = canvas->window();
-    auto* topToolbar = canvas->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
-    auto* cropButton = canvas->findChild<AdButton*>(QStringLiteral("snowViewCrop"));
+    auto* topToolbar = canvas->window()->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
+    auto* cropButton = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewCrop"));
     auto* taskPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewTaskPane"));
     auto* cropPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewCropPane"));
     auto* ratioFree = taskPane->findChild<AdButton*>(QStringLiteral("snowViewCropFree"));
@@ -1235,7 +1262,7 @@ void verifyAnnotationFlattenConfirmAndTenStepUndo(
     window.present(original);
     QApplication::processEvents();
     auto* canvas = window.canvas();
-    auto* flipH = canvas->findChild<AdButton*>(QStringLiteral("snowViewFlipHorizontal"));
+    auto* flipH = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewFlipHorizontal"));
     require(flipH && !window.document()->runtime().hasDocumentContent(),
             "flatten test starts without vector annotations");
     const QByteArray tx = window.document()->runtime().applyAnnotationTransaction(QByteArrayLiteral(
@@ -1313,7 +1340,7 @@ void verifyAdjustTaskPaneLivePreview(snow_shot::presentation::ImageEditingSource
     QApplication::processEvents();
     auto* canvas = window.canvas();
     auto* editorWindow = canvas->window();
-    auto* adjustButton = canvas->findChild<AdButton*>(QStringLiteral("snowViewAdjust"));
+    auto* adjustButton = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewAdjust"));
     auto* taskPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewTaskPane"));
     auto* adjustPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewAdjustPane"));
     auto* brightness =
@@ -1377,7 +1404,7 @@ void verifyAdjustTaskPaneLivePreview(snow_shot::presentation::ImageEditingSource
     require(window.document()->image() != original.image &&
                 window.document()->runtime().hasDocumentContent(),
             "Adjust updates base image while keeping vector annotations intact");
-    auto* autoEnhance = canvas->findChild<AdButton*>(QStringLiteral("snowViewAutoEnhance"));
+    auto* autoEnhance = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewAutoEnhance"));
     require(autoEnhance, "Auto enhance action exists on enlarged image toolbar");
     const QImage preEnhance = window.document()->image();
     autoEnhance->click();
@@ -1398,7 +1425,7 @@ void verifyColorFilterPresetsAndEdgeSnapping(snow_shot::presentation::ImageEditi
     QApplication::processEvents();
     auto* canvas = window.canvas();
     auto* editorWindow = canvas->window();
-    auto* filterBtn = canvas->findChild<AdButton*>(QStringLiteral("snowViewGrayscale"));
+    auto* filterBtn = canvas->window()->findChild<AdButton*>(QStringLiteral("snowViewGrayscale"));
     auto* taskPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewTaskPane"));
     auto* filterPane = editorWindow->findChild<QWidget*>(QStringLiteral("snowViewFilterPane"));
     auto* intensitySlider =
@@ -1453,42 +1480,14 @@ void verifyColorFilterPresetsAndEdgeSnapping(snow_shot::presentation::ImageEditi
                 window.document()->runtime().hasDocumentContent(),
             "Undo reverses applied color filter cleanly without touching annotations");
 
-    // Verify 4-edge drag-snapping and horizontal/vertical orientation switching on imageToolbar.
-    auto* imageToolbar = canvas->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
-    auto* dragHandle =
-        imageToolbar->findChild<QWidget*>(QStringLiteral("canvasActionToolbarDragHandle"));
-    require(imageToolbar && dragHandle && imageToolbar->width() > imageToolbar->height(),
-            "enlarged image toolbar has drag handle and starts horizontal");
-    const auto dragHandleTo = [&](const QPoint& canvasTarget) {
-        const QPoint localStart = dragHandle->rect().center();
-        const QPoint globalStart = dragHandle->mapToGlobal(localStart);
-        const QPoint globalEnd = canvas->mapToGlobal(canvasTarget);
-        const QPoint delta = globalEnd - globalStart;
-        QMouseEvent press(QEvent::MouseButtonPress, localStart, globalStart, Qt::LeftButton,
-                          Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(dragHandle, &press);
-        QMouseEvent move(QEvent::MouseMove, localStart + delta, globalEnd, Qt::NoButton,
-                         Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(dragHandle, &move);
-        QMouseEvent release(QEvent::MouseButtonRelease, localStart + delta, globalEnd,
-                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QApplication::sendEvent(dragHandle, &release);
-        QApplication::processEvents();
-    };
-    dragHandleTo(QPoint(12, canvas->height() / 2));
-    require(imageToolbar->height() > imageToolbar->width() && imageToolbar->x() == 16,
-            "dragging image toolbar to left edge snaps vertically at left margin");
-    dragHandleTo(QPoint(canvas->width() - 12, canvas->height() / 2));
-    require(imageToolbar->height() > imageToolbar->width() &&
-                imageToolbar->geometry().right() == canvas->rect().right() - 16,
-            "dragging image toolbar to right edge snaps vertically at right margin");
-    dragHandleTo(QPoint(canvas->width() / 2, canvas->height() - 12));
-    require(imageToolbar->width() > imageToolbar->height() &&
-                imageToolbar->geometry().bottom() == canvas->rect().bottom() - 16,
-            "dragging image toolbar to bottom edge snaps horizontally at bottom margin");
-    dragHandleTo(QPoint(canvas->width() / 2, 16));
-    require(imageToolbar->width() > imageToolbar->height() && imageToolbar->y() == 16,
-            "dragging image toolbar back to top edge restores horizontal top snap");
+    // 1.6.9-0.5: the image toolbar is docked on the right; it has no drag handle to snap.
+    auto* imageToolbar =
+        canvas->window()->findChild<QWidget*>(QStringLiteral("snowViewImageToolbar"));
+    require(imageToolbar &&
+                !imageToolbar->findChild<QWidget*>(
+                    QStringLiteral("canvasActionToolbarDragHandle")) &&
+                imageToolbar->height() > imageToolbar->width() && !canvas->isAncestorOf(imageToolbar),
+            "image toolbar is a fixed vertical column outside the canvas");
     window.shutdown();
 }
 void verifySaveDefaultsToCurrentFilePath() {
@@ -1619,8 +1618,9 @@ void verifySnowViewFilmstripAndWheel() {
     editor->resize(520, 500);
     QApplication::processEvents();
     auto* filmstrip = editor->findChild<QListWidget*>(QStringLiteral("snowViewFilmstrip"));
-    require(filmstrip && filmstrip->isVisible() && filmstrip->count() == 14,
-            "filmstrip displays folder siblings including jpg and png");
+    require(filmstrip, "filmstrip exists");
+    awaitCondition([&] { return filmstrip->isVisible() && filmstrip->count() == 14; },
+                   "filmstrip lists folder siblings, including jpg and png, off the GUI thread");
     require(filmstrip->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff &&
                 filmstrip->height() >= 86,
             "filmstrip disables vertical scrollbar and reserves full thumbnail+label height");
@@ -1639,6 +1639,71 @@ void verifySnowViewFilmstripAndWheel() {
     require(hbar->value() > beforeScroll,
             "vertical mouse wheel scrolls the filmstrip horizontally");
     window.shutdown();
+
+    // 1.6.9-0.5: only the 50 images around the open one are decoded; scrolling loads more.
+    QTemporaryDir large;
+    require(large.isValid(), "lazy filmstrip temp directory");
+    QStringList many;
+    for (int i = 0; i < 90; ++i) {
+        const QString path = large.filePath(QStringLiteral("%1.png").arg(i, 3, 10, QLatin1Char('0')));
+        QImage img(16, 12, QImage::Format_ARGB32);
+        img.fill(QColor((i * 37) % 255, (i * 11) % 255, (i * 53) % 255));
+        require(img.save(path, "PNG"), "write lazy filmstrip image");
+        many.append(path);
+    }
+    ImageEditingWindow lazy;
+    lazy.presentFile(many.at(45));
+    QApplication::processEvents();
+    auto* lazyEditor = lazy.canvas()->window();
+    lazyEditor->resize(520, 500);
+    auto* strip = lazyEditor->findChild<QListWidget*>(QStringLiteral("snowViewFilmstrip"));
+    require(strip, "lazy filmstrip exists");
+    awaitCondition([&] { return strip->count() == 90 && strip->currentRow() == 45; },
+                   "large folder is listed asynchronously with the open image selected");
+    const auto loaded = [&](int row) { return !strip->item(row)->icon().isNull(); };
+    awaitCondition(
+        [&] {
+            for (int row = 20; row < 70; ++row)
+                if (!loaded(row))
+                    return false;
+            return true;
+        },
+        "the 50 thumbnails around the open image decode");
+    {
+        // Let any debounced scroll request settle before counting decoded rows.
+        QElapsedTimer settle;
+        settle.start();
+        while (settle.elapsed() < 400)
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    int decoded = 0;
+    for (int row = 0; row < strip->count(); ++row)
+        decoded += loaded(row) ? 1 : 0;
+    require(!loaded(0) && !loaded(89) && decoded <= 50 + 24,
+            "thumbnails far from the open image are not decoded until scrolled to");
+    strip->horizontalScrollBar()->setValue(strip->horizontalScrollBar()->maximum());
+    awaitCondition([&] { return loaded(89); }, "scrolling the filmstrip decodes newly visible rows");
+    lazy.shutdown();
+}
+void verifyViewerLaunchIsNotPinned() {
+    using namespace snow_shot::presentation;
+    QTemporaryDir dir;
+    require(dir.isValid(), "viewer launch temp directory");
+    const QString path = dir.filePath(QStringLiteral("viewer.png"));
+    QImage img(24, 16, QImage::Format_ARGB32);
+    img.fill(Qt::darkCyan);
+    require(img.save(path, "PNG"), "write viewer launch image");
+    ImageEditingWindowCoordinator coordinator({});
+    coordinator.presentViewerFiles({path});
+    QApplication::processEvents();
+    require(!coordinator.windows().isEmpty() && coordinator.windows().last() &&
+                !coordinator.windows().last()->modal()->windowAlwaysOnTop(),
+            "1.6.9-0.5: a viewer opened from Explorer is not pinned always-on-top");
+    coordinator.presentFiles({path});
+    QApplication::processEvents();
+    require(coordinator.windows().last()->modal()->windowAlwaysOnTop(),
+            "editor windows opened by other entry points keep the upstream pinned default");
+    coordinator.shutdown();
 }
 void verifyCropToolHighlight(snow_shot::presentation::ImageEditingWindow& window) {
     using namespace snow_shot::presentation;
@@ -1766,13 +1831,18 @@ void verifyEditingToolbar(snow_shot::presentation::ImageEditingWindow& window) {
     const auto occupiedRect = [&] {
         return toolbar->occupiedContentRect().translated(toolbar->contentPosition());
     };
+    auto* dock = editor->findChild<QWidget*>(QStringLiteral("snowViewAnnotationDock"));
+    require(dock, "annotation bar has a dock strip above the filmstrip");
     const auto requireAnchored = [&](bool styleAbove = true) {
         const QRect anchor = surfaceRect();
         const QRect main = mainRect();
+        const QRect dockRect(dock->mapToGlobal(QPoint(0, 0)), dock->size());
         require(std::abs(QRectF(main).center().x() - QRectF(anchor).center().x()) <= 1.0,
                 "visible editing toolbar centers horizontally over the preview surface");
-        require(anchor.bottom() - main.bottom() == 12,
-                "visible editing toolbar anchors above the filmstrip at the bottom of the surface");
+        require(dock->isVisible() && dockRect.top() > anchor.bottom() &&
+                    dockRect.contains(main) &&
+                    std::abs(QRectF(main).center().y() - QRectF(dockRect).center().y()) <= 1.0,
+                "1.6.9-0.5: the annotation bar is docked in its strip above the filmstrip");
         require(available.contains(occupiedRect()), "all editing toolbar panels fit on screen");
         if (window.palette()->styleToolbarVisible()) {
             auto* style = window.palette()->stylePanel();
@@ -1938,19 +2008,19 @@ void verifyEditingToolbar(snow_shot::presentation::ImageEditingWindow& window) {
     const auto beforeDrag = toolbar->pos();
     toolbar->moveContentTo(toolbar->contentPosition() + QPoint(0, 25));
     toolbar->dragFinished();
-    require(toolbar->pos() == beforeDrag + QPoint(0, 25),
-            "manual placement uses the shared toolbar's global content coordinates");
-    const auto dragged = toolbar->pos();
+    QApplication::processEvents();
+    require(toolbar->pos() == beforeDrag,
+            "1.6.9-0.5: a dragged annotation bar returns to its dock above the filmstrip");
     editor->move(editor->pos() + QPoint(0, 10));
     QApplication::processEvents();
-    require(toolbar->pos() == dragged + QPoint(0, 10),
-            "dragged toolbar retains its offset when the editor moves");
-    const auto manualMainPosition = mainRect().topLeft();
+    require(toolbar->pos() == beforeDrag + QPoint(0, 10),
+            "the docked annotation bar follows the editor");
+    const auto dockedMainPosition = mainRect().topLeft();
     for (const auto tool : {Tool::Shape, Tool::Text, Tool::Move}) {
         window.palette()->setActiveTool(tool);
         QApplication::processEvents();
-        require(mainRect().topLeft() == manualMainPosition,
-                "opening and replacing settings preserve the manually dragged main row");
+        require(mainRect().topLeft() == dockedMainPosition,
+                "opening and replacing settings keep the docked main row in place");
     }
     require(window.document()->crop(snow_shot::presentation::ImageEditingDocument::CropAxis::Rows,
                                     1, 2),
@@ -2675,6 +2745,7 @@ void runImageEditingTests() {
     verifyColorFilterPresetsAndEdgeSnapping(original);
     verifySaveDefaultsToCurrentFilePath();
     verifySnowViewFilmstripAndWheel();
+    verifyViewerLaunchIsNotPinned();
     verifyLoadingFeedback(original);
     verifyRecognitionFeedback(original);
     verifyRecognitionOverlayViewport();

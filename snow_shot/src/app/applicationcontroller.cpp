@@ -1093,7 +1093,7 @@ class ApplicationController::Impl {
                 return;
             auto ready = completion.take();
             if (!actionGate.dispatch([this, paths = std::move(paths), ready]() mutable {
-                    ensureImageEditingWindowCoordinator().presentFiles(paths);
+                    ensureImageEditingWindowCoordinator().presentViewerFiles(paths);
                     if (ready)
                         ready();
                 }) &&

@@ -78,6 +78,9 @@ class ImageEditingWindowCoordinator final : public QObject {
                                            QObject* parent = nullptr);
     ~ImageEditingWindowCoordinator() override;
     void presentFiles(const QStringList& paths, bool skipUnreadable = false);
+    // SnowView 1.6.9-0.5: Explorer double-click / "Open with" launches. Opens one viewer window
+    // (folder filmstrip) that is not pinned always-on-top.
+    void presentViewerFiles(const QStringList& paths);
     void presentDroppedImage(ScreenshotClipboardContentSnapshot snapshot,
                              std::shared_ptr<ImageStitchingImportReservation> reservation);
     void presentSelectedFiles(std::shared_ptr<platform::SelectedFileBackend> backend,

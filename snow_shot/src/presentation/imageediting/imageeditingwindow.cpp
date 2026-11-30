@@ -198,6 +198,11 @@ ScreenshotToolPalette::Options editorOptions() {
     options.copyButtonWithNeutralIcon = false;
     options.separatorBeforeConfirm = false;
     options.showDrawingModeShortcutOnConfirm = false;
+    // SnowView 1.6.9-0.5: the annotation bar is docked above the filmstrip (no drag handle), and
+    // Save / Save As / Print / Copy live on the viewer's right toolbar instead.
+    options.showDragHandle = false;
+    options.excludedActionItems = {QStringLiteral("save"), QStringLiteral("save-as-file"),
+                                   QStringLiteral("print"), QStringLiteral("copy")};
     return options;
 }
 struct EditingFileImport {
@@ -747,7 +752,17 @@ struct ImageEditingWindow::Impl {
     bool filmstripSyncing = false;
     ScreenshotExportQueue filmstripQueue;
     quint64 filmstripGeneration = 0;
+    // SnowView 1.6.9-0.5: lazy thumbnails. The folder is listed off the GUI thread, at most
+    // kFilmstripInitialThumbnails around the open image are decoded, and scrolling decodes the
+    // rows that come into view (debounced).
+    static constexpr int kFilmstripInitialThumbnails = 50;
+    static constexpr int kFilmstripRequestedRole = Qt::UserRole + 1;
+    quint64 filmstripThumbRound = 0;
+    QTimer filmstripLazyTimer;
     components::CanvasActionToolbar* imageToolbar = nullptr;
+    // SnowView 1.6.9-0.5: the docked column scrolls when the window is shorter than the toolbar,
+    // so 15 enlarged buttons never force a minimum window height.
+    QScrollArea* imageToolbarScroll = nullptr;
     AdButton* flipHorizontalButton = nullptr;
     AdButton* flipVerticalButton = nullptr;
     AdButton* rotateClockwiseButton = nullptr;
@@ -758,6 +773,13 @@ struct ImageEditingWindow::Impl {
     AdButton* grayscaleButton = nullptr;
     AdButton* editWithButton = nullptr;
     ActionPopupMenu* editWithMenu = nullptr;
+    // SnowView 1.6.9-0.5: file actions on the docked right toolbar, and the strip that holds the
+    // annotation bar above the filmstrip.
+    AdButton* saveButton = nullptr;
+    AdButton* saveAsButton = nullptr;
+    AdButton* printButton = nullptr;
+    AdButton* copyButton = nullptr;
+    QWidget* annotationDock = nullptr;
     struct DiskFileStamp {
         QDateTime lastModified;
         qint64 size = -1;
@@ -823,7 +845,7 @@ struct ImageEditingWindow::Impl {
     QImage filterPreviewBase;
     QTimer filterPreviewTimer;
     enum class ToolbarSnapEdge { None, Top, Bottom, Left, Right };
-    ToolbarSnapEdge imageToolbarEdge = ToolbarSnapEdge::Top;
+    ToolbarSnapEdge imageToolbarEdge = ToolbarSnapEdge::Right;
     double imageToolbarAnchor = 0.5;
     QPoint imageToolbarFreePos;
     bool draggingImageToolbar = false;
@@ -898,11 +920,13 @@ struct ImageEditingWindow::Impl {
                              emptyState->refreshTheme();
                              dropHint->refreshTheme();
                          });
-        // SnowView Rev0.3 (1.6.5-0.3): enlarged +50% draggable 4-edge-snapping image toolbar
-        // (48x48 buttons, 26x26 icons) + 10 color filter presets + non-flattening color edits.
-        imageToolbar = new components::CanvasActionToolbar(canvas, QSize(48, 48), QSize(26, 26));
+        // SnowView Rev0.3 (1.6.5-0.3): enlarged +50% image toolbar (48x48 buttons, 26x26 icons)
+        // + 10 color filter presets + non-flattening color edits.
+        // SnowView 1.6.9-0.5: the toolbar is a fixed column on the right edge of the work area
+        // (between the canvas and the task pane), with the file actions at its bottom.
+        imageToolbar = new components::CanvasActionToolbar(nullptr, QSize(48, 48), QSize(26, 26));
         imageToolbar->setObjectName(QStringLiteral("snowViewImageToolbar"));
-        imageToolbar->setDragHandleEnabled(true);
+        imageToolbar->setOrientation(Qt::Vertical);
         flipHorizontalButton = imageToolbar->addAction(icons::custom::outlined::FlipHorizontal(),
                                                        "snowViewFlipHorizontal");
         flipVerticalButton = imageToolbar->addAction(icons::custom::outlined::FlipVertical(),
@@ -926,14 +950,31 @@ struct ImageEditingWindow::Impl {
         fit = imageToolbar->addAction(icons::custom::outlined::FitToWindow(), "imageEditingFit");
         actual = imageToolbar->addAction(icons::custom::outlined::ActualSize(),
                                          "imageEditingActualSize");
-        imageToolbar->addSeparator();
+        imageToolbar->addStretch();
+        saveButton = imageToolbar->addAction(icons::custom::outlined::Save(), "snowViewSave");
+        saveAsButton =
+            imageToolbar->addAction(adqt::icons::antd::outlined::FileAdd(), "snowViewSaveAs");
         editWithButton =
             imageToolbar->addAction(adqt::icons::antd::outlined::Edit(), "snowViewEditWith");
         editWithMenu = new ActionPopupMenu(
             editWithButton, [this] { return createEditWithMenu(); },
             ActionPopupMenu::Placement::BottomLeft, ActionPopupMenu::Surface::Widget);
-        imageToolbar->hide();
-        imageToolbar->adjustSize();
+        printButton =
+            imageToolbar->addAction(adqt::icons::antd::outlined::Printer(), "snowViewPrint");
+        copyButton = imageToolbar->addAction(adqt::icons::antd::outlined::Copy(), "snowViewCopy");
+        imageToolbar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        imageToolbarScroll = new QScrollArea;
+        imageToolbarScroll->setObjectName(QStringLiteral("snowViewImageToolbarScroll"));
+        imageToolbarScroll->setFrameShape(QFrame::NoFrame);
+        imageToolbarScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        imageToolbarScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        imageToolbarScroll->setWidgetResizable(true);
+        imageToolbarScroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+        imageToolbarScroll->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        imageToolbarScroll->setAutoFillBackground(false);
+        imageToolbarScroll->viewport()->setAutoFillBackground(false);
+        imageToolbarScroll->setWidget(imageToolbar);
+        imageToolbarScroll->hide();
         floating->setObjectName(QStringLiteral("imageEditingToolbar"));
         floating->installEventFilter(&q);
         modal->setObjectName(QStringLiteral("imageEditingModal"));
@@ -964,6 +1005,7 @@ struct ImageEditingWindow::Impl {
         workLayout->setContentsMargins(0, 0, 0, 0);
         workLayout->setSpacing(0);
         workLayout->addWidget(surface, 1);
+        workLayout->addWidget(imageToolbarScroll, 0);
 
         taskPane = new SnowViewTaskPanePanel(workArea);
         auto* taskPaneOuter = new QVBoxLayout(taskPane);
@@ -1291,6 +1333,11 @@ struct ImageEditingWindow::Impl {
         taskPane->hide();
         workLayout->addWidget(taskPane, 0);
         paneLayout->addWidget(workArea, 1);
+        annotationDock = new QWidget(contentPane);
+        annotationDock->setObjectName(QStringLiteral("snowViewAnnotationDock"));
+        annotationDock->setFixedHeight(56);
+        annotationDock->hide();
+        paneLayout->addWidget(annotationDock);
 
         adjustPreviewTimer.setSingleShot(true);
         adjustPreviewTimer.setInterval(16);
@@ -1319,6 +1366,14 @@ struct ImageEditingWindow::Impl {
         updateFilmstripMetrics();
         filmstrip->hide();
         paneLayout->addWidget(filmstrip);
+        filmstripLazyTimer.setSingleShot(true);
+        filmstripLazyTimer.setInterval(120);
+        QObject::connect(&filmstripLazyTimer, &QTimer::timeout, &q,
+                         [this] { requestVisibleFilmstripThumbnails(); });
+        QObject::connect(filmstrip->horizontalScrollBar(), &QScrollBar::valueChanged, &q,
+                         [this] { filmstripLazyTimer.start(); });
+        QObject::connect(filmstrip->horizontalScrollBar(), &QScrollBar::rangeChanged, &q,
+                         [this] { filmstripLazyTimer.start(); });
         metadataBar = new QLabel(contentPane);
         metadataBar->setObjectName(QStringLiteral("snowViewMetadataBar"));
         metadataBar->setContentsMargins(10, 4, 10, 4);
@@ -1332,19 +1387,12 @@ struct ImageEditingWindow::Impl {
                              navigateToFile(item->data(Qt::UserRole).toString());
                          });
         QObject::connect(&document, &ImageEditingDocument::baseImageChanged, &q, [this] {
-            imageToolbar->setVisible(!document.image().isNull());
+            const bool hasImage = !document.image().isNull();
+            imageToolbarScroll->setVisible(hasImage);
+            annotationDock->setVisible(hasImage);
             placeImageToolbar();
             refreshMetadata();
         });
-        imageToolbar->dragStarted = [this](const QPoint& globalPos) {
-            beginImageToolbarDrag(globalPos);
-        };
-        imageToolbar->dragMoved = [this](const QPoint& globalPos) {
-            updateImageToolbarDrag(globalPos);
-        };
-        imageToolbar->dragFinished = [this](const QPoint& globalPos) {
-            finishImageToolbarDrag(globalPos);
-        };
         QObject::connect(modal, &AdModal::closeRequested, &q, [this](auto) { q.requestClose(); });
         QObject::connect(modal, &AdModal::windowInteractionStarted, &q,
                          [this] { beginWindowInteraction(); });
@@ -1369,7 +1417,12 @@ struct ImageEditingWindow::Impl {
             floatingDragActive = false;
             manuallyPlaced = true;
             draggingToolbar = false;
-            if (draggedByHandle) {
+            if (annotationDockActive()) {
+                // SnowView 1.6.9-0.5: the annotation bar stays docked above the filmstrip.
+                manuallyPlaced = false;
+                floatingSnapEdge = ToolbarSnapEdge::Bottom;
+                placeToolbar();
+            } else if (draggedByHandle) {
                 snapFloatingToolbarToEdge();
             } else {
                 floatingSnapEdge = ToolbarSnapEdge::None;
@@ -1382,6 +1435,14 @@ struct ImageEditingWindow::Impl {
                          [this] { drawing(ImageEditingCanvas::Mode::CropColumns); });
         QObject::connect(fit, &AdButton::clicked, canvas, [this] { canvas->fit(true); });
         QObject::connect(actual, &AdButton::clicked, canvas, &ImageEditingCanvas::actualSize);
+        QObject::connect(saveButton, &AdButton::clicked, &q,
+                         [this] { exportContent(ExportOperation::Save); });
+        QObject::connect(saveAsButton, &AdButton::clicked, &q,
+                         [this] { exportContent(ExportOperation::SaveAs); });
+        QObject::connect(printButton, &AdButton::clicked, &q,
+                         [this] { exportContent(ExportOperation::Print); });
+        QObject::connect(copyButton, &AdButton::clicked, &q,
+                         [this] { exportContent(ExportOperation::Copy); });
         // SnowView Rev0.1: base-image transform actions.
         QObject::connect(flipHorizontalButton, &AdButton::clicked, &q, [this] { flipImage(true); });
         QObject::connect(flipVerticalButton, &AdButton::clicked, &q, [this] { flipImage(false); });
@@ -1758,19 +1819,38 @@ struct ImageEditingWindow::Impl {
                 binding.priority =
                     drawing ? WindowShortcutManager::StandardPriority::DrawingShortcut
                             : WindowShortcutManager::StandardPriority::ScreenshotShortcut;
-                binding.canActivate = [this, id = it.key(), drawing](const auto& context) {
+                // SnowView 1.6.9-0.5: Save / Save As / Print / Copy live on the viewer toolbar,
+                // not in the annotation palette, so their shortcuts run the export directly.
+                // Ctrl+S overwrites the open file; Ctrl+Shift+S always asks for name/type/folder.
+                const auto directExport = [](const QString& id) -> std::optional<ExportOperation> {
+                    if (id == QStringLiteral("save"))
+                        return ExportOperation::Save;
+                    if (id == QStringLiteral("save_as_file"))
+                        return ExportOperation::SaveAs;
+                    if (id == QStringLiteral("print"))
+                        return ExportOperation::Print;
+                    if (id == QStringLiteral("copy_to_clipboard"))
+                        return ExportOperation::Copy;
+                    return std::nullopt;
+                };
+                const auto direct = drawing ? std::nullopt : directExport(it.key());
+                binding.canActivate = [this, id = it.key(), drawing, direct](const auto& context) {
                     if (document.image().isNull() || loading || cropBusy || closing ||
                         (colorSampling && colorSampling->active()) ||
                         WindowShortcutManager::focusAcceptsTextInput(context.focusWidget) ||
                         canvas->hasActiveTextEditing())
                         return false;
+                    if (direct)
+                        return !exporter.busy();
                     if (id == snow_shot::shortcuts::kCycleAnnotationToolOptions &&
                         WindowShortcutManager::inputTargetsPopup(context))
                         return false;
                     return drawing ? palette->canActivateDrawingShortcut(id)
                                    : palette->canActivateScreenshotShortcut(id);
                 };
-                binding.activate = [this, id = it.key(), drawing](const auto&) {
+                binding.activate = [this, id = it.key(), drawing, direct](const auto&) {
+                    if (direct)
+                        return exportContent(*direct);
                     if (id == QStringLiteral("text_recognition_copy")) {
                         activate(Session::Mode::Text, false,
                                  ScreenshotClipboardService::reservePublication(
@@ -1907,6 +1987,15 @@ struct ImageEditingWindow::Impl {
                 QCoreApplication::translate("ImageEditingWindow", "Edit with"));
             editWithButton->setAccessibleName(editWithButton->toolTip());
         }
+        saveButton->setToolTip(QCoreApplication::translate("ImageEditingWindow", "Save (Ctrl+S)"));
+        saveButton->setAccessibleName(saveButton->toolTip());
+        saveAsButton->setToolTip(
+            QCoreApplication::translate("ImageEditingWindow", "Save as (Ctrl+Shift+S)"));
+        saveAsButton->setAccessibleName(saveAsButton->toolTip());
+        printButton->setToolTip(QCoreApplication::translate("ImageEditingWindow", "Print"));
+        printButton->setAccessibleName(printButton->toolTip());
+        copyButton->setToolTip(QCoreApplication::translate("ImageEditingWindow", "Copy"));
+        copyButton->setAccessibleName(copyButton->toolTip());
         if (cropTaskPage) {
             cropPaneTitle->setText(
                 QCoreApplication::translate("ImageEditingWindow", "Crop & Straighten"));
@@ -2170,43 +2259,12 @@ struct ImageEditingWindow::Impl {
         placeToolbar();
     }
     void placeImageToolbar() {
-        if (!imageToolbar || !canvas || canvas->rect().isEmpty())
-            return;
-        constexpr int kMargin = 16;
-        const QRect r = canvas->rect();
-        if (imageToolbarEdge == ToolbarSnapEdge::None) {
-            imageToolbar->setOrientation(Qt::Horizontal);
-            const QSize s = imageToolbar->size();
-            const int maxX = std::max(8, r.width() - s.width() - 8);
-            const int maxY = std::max(8, r.height() - s.height() - 8);
-            imageToolbarFreePos = QPoint(std::clamp(imageToolbarFreePos.x(), 8, maxX),
-                                         std::clamp(imageToolbarFreePos.y(), 8, maxY));
-            imageToolbar->move(imageToolbarFreePos);
-            imageToolbar->raise();
-            return;
-        }
-        const bool horizontal =
-            imageToolbarEdge == ToolbarSnapEdge::Top || imageToolbarEdge == ToolbarSnapEdge::Bottom;
-        imageToolbar->setOrientation(horizontal ? Qt::Horizontal : Qt::Vertical);
-        const QSize s = imageToolbar->size();
-        int x = r.left() + (r.width() - s.width()) / 2;
-        int y = r.top() + kMargin;
-        if (imageToolbarEdge == ToolbarSnapEdge::Top ||
-            imageToolbarEdge == ToolbarSnapEdge::Bottom) {
-            const int span = std::max(0, r.width() - s.width() - 2 * kMargin);
-            x = span > 0 ? r.left() + kMargin + qRound(span * imageToolbarAnchor)
-                         : r.left() + (r.width() - s.width()) / 2;
-            y = imageToolbarEdge == ToolbarSnapEdge::Top ? r.top() + kMargin
-                                                         : r.bottom() + 1 - kMargin - s.height();
-        } else {
-            const int span = std::max(0, r.height() - s.height() - 2 * kMargin);
-            x = imageToolbarEdge == ToolbarSnapEdge::Left ? r.left() + kMargin
-                                                          : r.right() + 1 - kMargin - s.width();
-            y = span > 0 ? r.top() + kMargin + qRound(span * imageToolbarAnchor)
-                         : r.top() + (r.height() - s.height()) / 2;
-        }
-        imageToolbar->move(x, y);
-        imageToolbar->raise();
+        // SnowView 1.6.9-0.5: the image toolbar is a layout column fixed to the right edge.
+        if (imageToolbar)
+            imageToolbar->setOrientation(Qt::Vertical);
+    }
+    bool annotationDockActive() const {
+        return annotationDock && annotationDock->isVisible() && !annotationDock->size().isEmpty();
     }
     void snapFloatingToolbarToEdge() {
         if (!editorWindow || !floating || !host) {
@@ -2291,7 +2349,31 @@ struct ImageEditingWindow::Impl {
         const auto geometry = floating->placementSnapshot();
         if (!geometry.bottom.isValid())
             return;
-        if (manuallyPlaced && floatingSnapEdge == ToolbarSnapEdge::None) {
+        if (annotationDockActive()) {
+            // SnowView 1.6.9-0.5: dock the main row in the strip above the filmstrip, centred
+            // under the canvas; the option row opens above it, over the canvas.
+            const bool above = !geometry.top.mainToolbarContentRect.isEmpty();
+            floating->setStyleToolbarAboveMain(above);
+            floating->resetPhysicalSizeInvariant();
+            const auto& chosen = above ? geometry.top : geometry.bottom;
+            const QRect mainRect = chosen.mainToolbarContentRect;
+            const int dockHeight = mainRect.height() + 12;
+            if (dockHeight > 12 && annotationDock->height() != dockHeight)
+                annotationDock->setFixedHeight(dockHeight);
+            const QRect dockRect(annotationDock->mapToGlobal(QPoint(0, 0)), annotationDock->size());
+            const QRect surfaceRect =
+                (surface && !surface->size().isEmpty())
+                    ? QRect(surface->mapToGlobal(QPoint(0, 0)), surface->size())
+                    : dockRect;
+            const int minLeft = dockRect.left() + 8;
+            const int maxLeft = std::max(minLeft, dockRect.right() + 1 - 8 - mainRect.width());
+            const int left =
+                std::clamp(surfaceRect.left() + (surfaceRect.width() - mainRect.width()) / 2,
+                           minLeft, maxLeft);
+            const int top = dockRect.top() + (dockRect.height() - mainRect.height()) / 2;
+            floating->moveContentTo(
+                floating->constrainedContentPosition(QPoint(left, top) - mainRect.topLeft()));
+        } else if (manuallyPlaced && floatingSnapEdge == ToolbarSnapEdge::None) {
             // Keep the user's main row fixed when secondary rows grow or change direction.
             const auto position =
                 frame.topLeft() + toolbarOffset - host->mainToolbarContentRect().topLeft();
@@ -2777,11 +2859,15 @@ struct ImageEditingWindow::Impl {
     }
     // SnowView Rev0.2: filmstrip of the current file's folder, asynchronously decoded with
     // snow_image so static Release builds render JPEG/WebP/HEIC/AVIF/JXL previews smoothly.
+    // SnowView 1.6.9-0.5: nothing is read on the GUI thread. The folder listing runs on the export
+    // pool; thumbnails are decoded only for the 50 images around the open one and for rows the
+    // user scrolls into view.
     void refreshFilmstrip() {
         if (!filmstrip)
             return;
         if (currentFilePath.isEmpty()) {
             filmstripQueue.cancel();
+            filmstripLazyTimer.stop();
             ++filmstripGeneration;
             filmstripSyncing = true;
             filmstrip->clear();
@@ -2799,69 +2885,135 @@ struct ImageEditingWindow::Impl {
             syncFilmstripSelection();
             filmstrip->setVisible(filmstrip->count() > 1);
             refreshMetadata();
+            requestFilmstripThumbnailsAround(filmstrip->currentRow());
             return;
         }
         filmstripQueue.cancel();
+        filmstripLazyTimer.stop();
         const quint64 generation = ++filmstripGeneration;
         filmstripSyncing = true;
         filmstrip->clear();
+        filmstripSyncing = false;
         filmstripDirPath = dirPath;
-        const QDir dir(dirPath);
-        const QStringList filters{
-            QStringLiteral("*.png"),  QStringLiteral("*.jpg"),  QStringLiteral("*.jpeg"),
-            QStringLiteral("*.bmp"),  QStringLiteral("*.gif"),  QStringLiteral("*.webp"),
-            QStringLiteral("*.tif"),  QStringLiteral("*.tiff"), QStringLiteral("*.avif"),
-            QStringLiteral("*.heic"), QStringLiteral("*.heif"), QStringLiteral("*.jxl")};
-        const QFileInfoList entries =
-            dir.entryInfoList(filters, QDir::Files | QDir::Readable, QDir::Name);
+        refreshMetadata();
+        auto listing = std::make_shared<QStringList>();
+        const bool queued = filmstripQueue.enqueue(
+            ScreenshotExportCoordinator::Priority::Foreground,
+            [dirPath, listing](const auto& cancel) {
+                static const QStringList filters{
+                    QStringLiteral("*.png"),  QStringLiteral("*.jpg"),  QStringLiteral("*.jpeg"),
+                    QStringLiteral("*.bmp"),  QStringLiteral("*.gif"),  QStringLiteral("*.webp"),
+                    QStringLiteral("*.tif"),  QStringLiteral("*.tiff"), QStringLiteral("*.avif"),
+                    QStringLiteral("*.heic"), QStringLiteral("*.heif"), QStringLiteral("*.jxl")};
+                const QFileInfoList entries = QDir(dirPath).entryInfoList(
+                    filters, QDir::Files | QDir::Readable, QDir::Name | QDir::IgnoreCase);
+                listing->reserve(entries.size());
+                for (const auto& entry : entries) {
+                    if (cancel.isCancellationRequested())
+                        break;
+                    listing->append(entry.absoluteFilePath());
+                }
+                return ScreenshotExportTaskResult{};
+            },
+            [this, generation, listing](auto) {
+                if (closing || generation != filmstripGeneration || !filmstrip)
+                    return;
+                populateFilmstrip(*listing);
+            });
+        if (!queued)
+            filmstripDirPath.clear();
+    }
+    void populateFilmstrip(const QStringList& paths) {
         updateFilmstripMetrics();
         const QSize thumbSize = filmstrip->iconSize();
         const int textHeight = filmstrip->fontMetrics().height();
         const QSize itemSize(std::max(94, thumbSize.width() + 14),
                              thumbSize.height() + textHeight + 18);
-        QStringList queuedPaths;
-        queuedPaths.reserve(std::min<qsizetype>(entries.size(), 500));
+        const QString currentPath = QFileInfo(currentFilePath).absoluteFilePath();
+        filmstripSyncing = true;
+        filmstrip->setUpdatesEnabled(false);
         int currentRow = -1;
-        int row = 0;
-        for (const auto& entry : entries) {
-            if (row >= 500)
-                break;
+        for (const QString& filePath : paths) {
             auto* item = new QListWidgetItem(filmstrip);
-            const QString filePath = entry.absoluteFilePath();
+            const QString fileName = QFileInfo(filePath).fileName();
             item->setData(Qt::UserRole, filePath);
-            item->setToolTip(entry.fileName());
-            item->setText(entry.fileName());
+            item->setToolTip(fileName);
+            item->setText(fileName);
             item->setSizeHint(itemSize);
-            queuedPaths.append(filePath);
-            if (QString::compare(filePath, current.absoluteFilePath(), Qt::CaseInsensitive) == 0)
-                currentRow = row;
-            ++row;
+            if (currentRow < 0 && QString::compare(filePath, currentPath, Qt::CaseInsensitive) == 0)
+                currentRow = filmstrip->count() - 1;
         }
-        if (currentRow >= 0)
+        filmstrip->setUpdatesEnabled(true);
+        if (currentRow >= 0) {
             filmstrip->setCurrentRow(currentRow);
+            filmstrip->scrollToItem(filmstrip->item(currentRow),
+                                    QAbstractItemView::PositionAtCenter);
+        }
         filmstripSyncing = false;
-        filmstrip->setVisible(entries.size() > 1);
+        filmstrip->setVisible(filmstrip->count() > 1);
         refreshMetadata();
-
-        if (queuedPaths.size() <= 1)
+        requestFilmstripThumbnailsAround(currentRow >= 0 ? currentRow : 0);
+    }
+    void requestFilmstripThumbnailsAround(int anchor) {
+        if (!filmstrip || filmstrip->count() <= 1 || anchor < 0)
             return;
-
-        // Decode visible neighborhood around currentRow outward first.
+        const int before = kFilmstripInitialThumbnails / 2;
+        requestFilmstripThumbnails(anchor - before,
+                                   anchor + (kFilmstripInitialThumbnails - before) - 1, anchor);
+    }
+    void requestVisibleFilmstripThumbnails() {
+        if (closing || !filmstrip || !filmstrip->isVisible() || filmstrip->count() <= 1)
+            return;
+        const QRect viewport = filmstrip->viewport()->rect();
+        const int y = viewport.center().y();
+        auto rowAt = [this, y](int x) {
+            const QModelIndex index = filmstrip->indexAt(QPoint(x, y));
+            return index.isValid() ? index.row() : -1;
+        };
+        int first = rowAt(viewport.left() + 4);
+        int last = rowAt(viewport.right() - 4);
+        if (first < 0)
+            first = 0;
+        if (last < 0)
+            last = filmstrip->count() - 1;
+        // A new scroll position supersedes decodes still waiting for the old one.
+        filmstripQueue.cancel();
+        ++filmstripThumbRound;
+        constexpr int kMargin = 8;
+        requestFilmstripThumbnails(first - kMargin, last + kMargin, (first + last) / 2);
+        // Keep the neighbourhood of the open image complete (already decoded rows are skipped).
+        requestFilmstripThumbnailsAround(filmstrip->currentRow());
+    }
+    void requestFilmstripThumbnails(int first, int last, int anchor) {
+        if (!filmstrip || filmstrip->count() == 0)
+            return;
+        first = std::max(0, first);
+        last = std::min(filmstrip->count() - 1, last);
+        if (first > last)
+            return;
+        anchor = std::clamp(anchor, first, last);
         QVector<int> order;
-        order.reserve(queuedPaths.size());
-        const int anchor = currentRow >= 0 ? currentRow : 0;
+        order.reserve(last - first + 1);
         order.append(anchor);
-        for (int offset = 1; offset < queuedPaths.size(); ++offset) {
-            if (anchor + offset < queuedPaths.size())
+        for (int offset = 1; anchor - offset >= first || anchor + offset <= last; ++offset) {
+            if (anchor + offset <= last)
                 order.append(anchor + offset);
-            if (anchor - offset >= 0)
+            if (anchor - offset >= first)
                 order.append(anchor - offset);
         }
+        const QSize thumbSize = filmstrip->iconSize();
         const qreal dpr = std::max<qreal>(1.0, filmstrip->devicePixelRatioF());
         const QSize pixelTarget(std::max(1, qRound(thumbSize.width() * dpr)),
                                 std::max(1, qRound(thumbSize.height() * dpr)));
+        const quint64 generation = filmstripGeneration;
+        const auto round = static_cast<qulonglong>(filmstripThumbRound) + 1;
         for (const int idx : order) {
-            const QString path = queuedPaths.at(idx);
+            auto* item = filmstrip->item(idx);
+            if (!item || !item->icon().isNull() ||
+                item->data(kFilmstripRequestedRole).toULongLong() == round)
+                continue;
+            item->setData(kFilmstripRequestedRole, round);
+            const QString path = item->data(Qt::UserRole).toString();
             auto decoded = std::make_shared<QImage>();
             static_cast<void>(filmstripQueue.enqueue(
                 ScreenshotExportCoordinator::Priority::Background,
@@ -3570,9 +3722,12 @@ void ImageEditingWindow::Impl::syncRecognitionDisplay() {
     canvas->setRecognitionDisplay(recognitionVisible, !recognitionVisible || showImage,
                                   showFiltered);
     const bool showToolbar = !document.image().isNull() && (!recognitionVisible || showImage);
-    imageToolbar->setVisible(showToolbar);
-    if (showToolbar)
-        imageToolbar->raise();
+    // SnowView 1.6.9-0.5: the docked column stays in place; only its image tools follow the view.
+    imageToolbarScroll->setVisible(!document.image().isNull());
+    for (auto* button : {flipHorizontalButton, flipVerticalButton, rotateClockwiseButton,
+                         rotateCounterclockwiseButton})
+        if (button)
+            button->setEnabled(showToolbar);
     if (cropButton)
         cropButton->setEnabled(!recognitionVisible);
     if (adjustButton)
@@ -4914,6 +5069,14 @@ void ImageEditingWindowCoordinator::presentFiles(const QStringList& paths, bool 
         return;
     }
     if (auto* window = createWindow()) {
+        window->presentEmpty();
+        window->openFiles(paths);
+    }
+}
+void ImageEditingWindowCoordinator::presentViewerFiles(const QStringList& paths) {
+    if (auto* window = createWindow()) {
+        // Upstream editor windows start always-on-top; a viewer opened from Explorer must not.
+        window->modal()->setWindowAlwaysOnTop(false);
         window->presentEmpty();
         window->openFiles(paths);
     }

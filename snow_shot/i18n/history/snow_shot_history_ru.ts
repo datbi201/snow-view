@@ -253,6 +253,10 @@
             <translation>Холодный</translation>
         </message>
         <message>
+            <source>Copy</source>
+            <translation>Копировать</translation>
+        </message>
+        <message>
             <source>Could not launch external editor</source>
             <translation>Не удалось запустить внешний редактор</translation>
         </message>
@@ -361,6 +365,10 @@
             <translation>Photoshop</translation>
         </message>
         <message>
+            <source>Print</source>
+            <translation>Печать</translation>
+        </message>
+        <message>
             <source>Reload</source>
             <translation>Перезагрузить</translation>
         </message>
@@ -389,8 +397,16 @@
             <translation>Насыщенность</translation>
         </message>
         <message>
+            <source>Save (Ctrl+S)</source>
+            <translation>Сохранить (Ctrl+S)</translation>
+        </message>
+        <message>
             <source>Save and open</source>
             <translation>Сохранить и открыть</translation>
+        </message>
+        <message>
+            <source>Save as (Ctrl+Shift+S)</source>
+            <translation>Сохранить как (Ctrl+Shift+S)</translation>
         </message>
         <message>
             <source>Save changes before opening?</source>

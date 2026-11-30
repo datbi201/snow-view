@@ -6463,6 +6463,7 @@ void ScreenshotToolPalette::applyMainToolbarLayout(bool notify) {
                        !(m_options.saveButtonWithResultActions && !configurableResultActions &&
                          (itemId == QStringLiteral("save") ||
                           itemId == QStringLiteral("save-as-file"))) &&
+                       !m_options.excludedActionItems.contains(itemId) &&
                        actionToolAvailable(itemId);
             });
         const QStringList& availableItemIds = stack.itemIds;

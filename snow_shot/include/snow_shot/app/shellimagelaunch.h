@@ -1,7 +1,10 @@
 #ifndef SNOW_SHOT_APP_SHELLIMAGELAUNCH_H
 #define SNOW_SHOT_APP_SHELLIMAGELAUNCH_H
 
+#include "snow_shot/image/supportedimagefiles.h"
+
 #include <QDir>
+#include <QFileInfo>
 #include <QUuid>
 #include <algorithm>
 #include <QStringList>
@@ -15,10 +18,15 @@ namespace snow_shot::app {
 #ifdef Q_OS_WIN
     if (std::none_of(operands.cbegin(), operands.cend(),
                      [](const QString& arg) { return arg.startsWith(u"--"); })) {
+        // SnowView 1.6.9-0.5: "Open with" passes bare paths. Images open in the viewer window
+        // (not a pinned window); other supported documents keep the upstream pin behaviour.
+        const auto images = image::supportedImageFileExtensions();
         QStringList typed;
         for (const auto& operand : operands) {
             if (QDir::isAbsolutePath(operand))
-                typed.append(QStringLiteral("--edit-with-snow-shot"));
+                typed.append(images.contains(QFileInfo(operand).suffix().toLower())
+                                 ? QStringLiteral("--view-with-snow-shot")
+                                 : QStringLiteral("--edit-with-snow-shot"));
             typed.append(operand);
         }
         return typed;

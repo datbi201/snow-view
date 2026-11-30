@@ -294,6 +294,9 @@ class ScreenshotToolPalette final : public QWidget,
         bool showAirDropButton = false;
         bool saveButtonWithResultActions = false;
         bool copyButtonWithNeutralIcon = false;
+        // SnowView 1.6.9-0.5: action items the owner presents elsewhere (the viewer shows Save,
+        // Save As, Print and Copy on its side toolbar). Their shortcuts stay with the owner.
+        QStringList excludedActionItems;
         bool showScreenRecordButton = false;
         bool showRecordingControls = false;
         bool recordingDrawingMode = false;

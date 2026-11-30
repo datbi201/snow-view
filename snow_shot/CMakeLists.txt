@@ -3532,6 +3532,21 @@ if(SNOW_SHOT_BUILD_TESTS)
     snow_shot_import_offscreen_platform(snow-shot-app-font-tests)
     snow_shot_add_translations(snow-shot-app-font-tests)
 
+    # SnowView 1.6.9-0.5: Save (Ctrl+S) / Save As (Ctrl+Shift+S) defaults and upstream migration.
+    add_executable(snow-shot-snowview-save-shortcut-tests
+        tests/snowview_save_shortcut_tests.cpp
+    )
+    target_link_libraries(snow-shot-snowview-save-shortcut-tests PRIVATE
+        snow_shot_settings
+    )
+    add_test(NAME snow-shot-snowview-save-shortcut-tests
+             COMMAND snow-shot-snowview-save-shortcut-tests)
+    set_tests_properties(snow-shot-snowview-save-shortcut-tests PROPERTIES
+        TIMEOUT 30
+        ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+    )
+
     add_executable(snow-shot-theme-primary-color-tests
         tests/theme_primary_color_tests.cpp
         src/presentation/services/screenshotclipboardservice.cpp

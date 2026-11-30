@@ -253,6 +253,10 @@
             <translation>Cool</translation>
         </message>
         <message>
+            <source>Copy</source>
+            <translation>Copy</translation>
+        </message>
+        <message>
             <source>Could not launch external editor</source>
             <translation>Could not launch external editor</translation>
         </message>
@@ -361,6 +365,10 @@
             <translation>Photoshop</translation>
         </message>
         <message>
+            <source>Print</source>
+            <translation>Print</translation>
+        </message>
+        <message>
             <source>Reload</source>
             <translation>Reload</translation>
         </message>
@@ -389,8 +397,16 @@
             <translation>Saturation</translation>
         </message>
         <message>
+            <source>Save (Ctrl+S)</source>
+            <translation>Save (Ctrl+S)</translation>
+        </message>
+        <message>
             <source>Save and open</source>
             <translation>Save and open</translation>
+        </message>
+        <message>
+            <source>Save as (Ctrl+Shift+S)</source>
+            <translation>Save as (Ctrl+Shift+S)</translation>
         </message>
         <message>
             <source>Save changes before opening?</source>

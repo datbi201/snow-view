@@ -112,6 +112,12 @@ class CanvasActionToolbar final : public QWidget {
         m_layout->addWidget(divider, 0, Qt::AlignCenter);
     }
 
+    // SnowView 1.6.9-0.5: pushes later actions to the far end when the toolbar is docked in a
+    // layout (the viewer keeps file actions at the bottom of its right column).
+    void addStretch() {
+        m_layout->addStretch(1);
+    }
+
     QSize actionButtonSize() const {
         return m_buttonSize;
     }

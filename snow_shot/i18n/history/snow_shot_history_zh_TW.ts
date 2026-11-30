@@ -253,6 +253,10 @@
             <translation>冷色</translation>
         </message>
         <message>
+            <source>Copy</source>
+            <translation>複製</translation>
+        </message>
+        <message>
             <source>Could not launch external editor</source>
             <translation>無法啟動外部編輯器</translation>
         </message>
@@ -361,6 +365,10 @@
             <translation>Photoshop</translation>
         </message>
         <message>
+            <source>Print</source>
+            <translation>列印</translation>
+        </message>
+        <message>
             <source>Reload</source>
             <translation>重新載入</translation>
         </message>
@@ -389,8 +397,16 @@
             <translation>飽和度</translation>
         </message>
         <message>
+            <source>Save (Ctrl+S)</source>
+            <translation>儲存 (Ctrl+S)</translation>
+        </message>
+        <message>
             <source>Save and open</source>
             <translation>儲存並開啟</translation>
+        </message>
+        <message>
+            <source>Save as (Ctrl+Shift+S)</source>
+            <translation>另存新檔 (Ctrl+Shift+S)</translation>
         </message>
         <message>
             <source>Save changes before opening?</source>

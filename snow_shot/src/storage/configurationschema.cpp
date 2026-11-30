@@ -3183,6 +3183,37 @@ void migratePinnedOcrShortcut(QMap<QString, QJsonValue>& values) {
         values.insert(key, migrated);
 }
 
+// SnowView 1.6.9-0.5: upstream bound Ctrl+S to "Save as file" and Ctrl+Shift+S to "Quick save".
+// SnowView defines Ctrl+S = Save (overwrite in place) and Ctrl+Shift+S = Save As. Stored upstream
+// bindings would otherwise keep the old meaning, so move them once. Idempotent: after the move,
+// save_as_file no longer holds Ctrl+S.
+void migrateSnowViewSaveShortcuts(QMap<QString, QJsonValue>& values) {
+    const QString saveKey = QStringLiteral("screenshot_shortcuts/save");
+    const QString saveAsKey = QStringLiteral("screenshot_shortcuts/save_as_file");
+    const QString quickSaveKey = QStringLiteral("screenshot_shortcuts/quick_save");
+    const shortcuts::ShortcutBinding ctrlS(QStringLiteral("Ctrl+S"));
+    const shortcuts::ShortcutBinding ctrlShiftS(QStringLiteral("Ctrl+Shift+S"));
+    const auto isText = [](const shortcuts::ShortcutBinding& binding, const QString& text) {
+        return binding.portableText.compare(text, Qt::CaseInsensitive) == 0;
+    };
+    auto saveAs = shortcuts::shortcutBindingsFromJson(values.value(saveAsKey), true);
+    if (!std::any_of(saveAs.cbegin(), saveAs.cend(),
+                     [&](const auto& b) { return isText(b, ctrlS.portableText); }))
+        return;
+    auto save = shortcuts::shortcutBindingsFromJson(values.value(saveKey), true);
+    if (!std::any_of(save.cbegin(), save.cend(),
+                     [&](const auto& b) { return isText(b, ctrlS.portableText); }))
+        save.prepend(ctrlS);
+    saveAs.removeIf([&](const auto& b) { return isText(b, ctrlS.portableText); });
+    if (!std::any_of(saveAs.cbegin(), saveAs.cend(),
+                     [&](const auto& b) { return isText(b, ctrlShiftS.portableText); }))
+        saveAs.prepend(ctrlShiftS);
+    auto quickSave = shortcuts::shortcutBindingsFromJson(values.value(quickSaveKey), true);
+    if (quickSave.removeIf([&](const auto& b) { return isText(b, ctrlShiftS.portableText); }) > 0)
+        values.insert(quickSaveKey, shortcuts::shortcutBindingsToJson(quickSave));
+    values.insert(saveKey, shortcuts::shortcutBindingsToJson(save));
+    values.insert(saveAsKey, shortcuts::shortcutBindingsToJson(saveAs));
+}
 void repairOcrCopyShortcut(QMap<QString, QJsonValue>& values) {
     const QString key = QStringLiteral("screenshot_shortcuts/text_recognition_copy");
     auto bindings = shortcuts::shortcutBindingsFromJson(values.value(key), true);
@@ -3246,6 +3277,7 @@ QMap<QString, QJsonValue> ConfigurationSchema::migrateLegacyValues(QMap<QString,
     }
     repairOcrCopyShortcut(values);
     migratePinnedOcrShortcut(values);
+    migrateSnowViewSaveShortcuts(values);
     mouse::migrate(values);
     const QString shutterKey = QStringLiteral("screenshot/shutter_sound_notification");
     const auto directSound = values.value(shutterKey);

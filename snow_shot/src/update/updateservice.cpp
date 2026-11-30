@@ -21,6 +21,10 @@
 #include <optional>
 
 namespace snow_shot::update {
+
+// SnowView 1.6.9-0.5: the mod must never be replaced by an upstream build. The updater is
+// inert: no startup probe, no periodic or manual check, no download and no install/apply.
+constexpr bool kSnowViewUpdatesDisabled = true;
 namespace {
 constexpr int kProtocolVersion = 2;
 constexpr qsizetype kMaximumFrameBytes = kMaximumUpdateFrameBytes;
@@ -752,7 +756,8 @@ struct UpdateService::Impl {
     QByteArray stdoutBuffer;
     QByteArray stderrBuffer;
     QByteArray errorSource;
-    QString mode = QStringLiteral("next_launch");
+    // SnowView 1.6.9-0.5: upstream default "next_launch"; the mod never updates itself.
+    QString mode = QStringLiteral("manual");
     QJsonObject progressAppearance;
     QString notifiedVersion;
     QString announcedVersion;
@@ -787,6 +792,8 @@ struct UpdateService::Impl {
 UpdateService::UpdateService(Options options, QObject* parent)
     : QObject(parent), m_impl(std::make_unique<Impl>(*this, std::move(options))) {
     setObjectName(QStringLiteral("snowShotUpdateService"));
+    if constexpr (kSnowViewUpdatesDisabled)
+        m_impl->status.state = UpdateState::Unavailable;
 }
 
 UpdateService::~UpdateService() {
@@ -815,6 +822,8 @@ const UpdateStatus& UpdateService::status() const {
     return m_impl->status;
 }
 UpdateCapabilities UpdateService::capabilities() const {
+    if constexpr (kSnowViewUpdatesDisabled)
+        return {false, false, false};
     return {!managedByStore(), !managedByStore(), !managedByStore()};
 }
 
@@ -871,6 +880,8 @@ bool UpdateService::handoffPending() const {
 }
 
 void UpdateService::start() {
+    if constexpr (kSnowViewUpdatesDisabled)
+        return;
     if (m_impl->started || managedByStore()) {
         return;
     }
@@ -880,6 +891,10 @@ void UpdateService::start() {
 }
 
 void UpdateService::setMode(const QString& mode) {
+    if constexpr (kSnowViewUpdatesDisabled) {
+        m_impl->mode = QStringLiteral("manual");
+        return;
+    }
     if (managedByStore()) {
         return;
     }
@@ -967,10 +982,14 @@ void UpdateService::setProgressAppearance(const QJsonObject& appearance) {
 }
 
 void UpdateService::check(bool manual) {
+    if constexpr (kSnowViewUpdatesDisabled)
+        return;
     m_impl->request(Operation::Check, manual ? Trigger::User : Trigger::Periodic);
 }
 
 void UpdateService::download() {
+    if constexpr (kSnowViewUpdatesDisabled)
+        return;
     m_impl->request(Operation::Download, Trigger::User);
 }
 
@@ -995,10 +1014,14 @@ void UpdateService::requestRestart() {
 }
 
 void UpdateService::beginApply() {
+    if constexpr (kSnowViewUpdatesDisabled)
+        return;
     m_impl->request(Operation::Apply, Trigger::User);
 }
 
 void UpdateService::applyAtStartup() {
+    if constexpr (kSnowViewUpdatesDisabled)
+        return;
     m_impl->request(Operation::Apply, Trigger::Startup);
 }
 
