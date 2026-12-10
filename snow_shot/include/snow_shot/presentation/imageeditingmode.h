@@ -8,10 +8,19 @@
 
 namespace snow_shot::presentation {
 
-enum class ImageEditingMode { Pan, Draw, CropRows, CropColumns, ExpandRows, ExpandColumns };
+enum class ImageEditingMode {
+    Pan,
+    Draw,
+    CropRows,
+    CropColumns,
+    ExpandRows,
+    ExpandColumns,
+    CropRect
+};
 
 inline bool isStripMode(ImageEditingMode mode) {
-    return mode != ImageEditingMode::Pan && mode != ImageEditingMode::Draw;
+    return mode == ImageEditingMode::CropRows || mode == ImageEditingMode::CropColumns ||
+           mode == ImageEditingMode::ExpandRows || mode == ImageEditingMode::ExpandColumns;
 }
 
 inline ImageStripAxis stripAxis(ImageEditingMode mode) {

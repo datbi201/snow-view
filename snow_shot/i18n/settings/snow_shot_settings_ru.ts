@@ -1652,6 +1652,10 @@
             <translation>Записать экран</translation>
         </message>
         <message>
+            <source>Save</source>
+            <translation>Сохранить</translation>
+        </message>
+        <message>
             <source>Save as file</source>
             <translation>Сохранить как файл</translation>
         </message>
@@ -4664,6 +4668,10 @@
         <message>
             <source>Russian V5</source>
             <translation>Русский V5</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>Сохранить</translation>
         </message>
         <message>
             <source>Save as file</source>

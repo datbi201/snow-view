@@ -19,7 +19,7 @@ namespace snow_shot::presentation {
 // Content selection and saved checkpoints remain the editor's responsibility.
 class ImageEditingExportController final : public QObject {
   public:
-    enum class Operation { Copy, Save, QuickSave, Print, Upload, AirDrop, Pin };
+    enum class Operation { Copy, Save, SaveAs, Print, Upload, AirDrop, Pin };
     using Content = std::variant<ScreenshotExportSource, ScreenshotRecognitionFileSnapshot>;
     using CopyPrepared = std::function<void(std::unique_ptr<QMimeData>, QString)>;
     using PrepareCopy = std::function<bool(QObject* request, CopyPrepared prepared)>;
@@ -28,6 +28,11 @@ class ImageEditingExportController final : public QObject {
         ScreenshotClipboardService::PublicationId publication = 0;
         std::optional<ScreenshotCloudUploadOptions> file;
         QDateTime requestedAt;
+    };
+    struct SaveOptions {
+        QString initialFilePath;
+        bool directOverwrite = false;
+        std::function<void(const QString&)> fileSaved;
     };
     using Completion = std::function<void(bool, QString)>;
     using Pin = std::function<bool(QImage, std::function<void(bool)>)>;
@@ -39,7 +44,7 @@ class ImageEditingExportController final : public QObject {
     bool busy() const;
     bool canStart(Operation operation) const;
     void start(Operation operation, Content content, QWidget* owner, QWidget* stackingOwner,
-               Completion completion);
+               Completion completion, SaveOptions saveOptions = {});
     bool startCopy(CopyContent content, CopyOptions options, QWidget* owner, Completion completion);
     void cancelCopy();
     // Retires the request before cancelling services so reentrant and late callbacks are ignored.

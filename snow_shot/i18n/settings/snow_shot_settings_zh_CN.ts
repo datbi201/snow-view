@@ -1652,6 +1652,10 @@
             <translation>录制屏幕</translation>
         </message>
         <message>
+            <source>Save</source>
+            <translation>保存</translation>
+        </message>
+        <message>
             <source>Save as file</source>
             <translation>保存为文件</translation>
         </message>
@@ -4664,6 +4668,10 @@
         <message>
             <source>Russian V5</source>
             <translation>俄语 V5</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>保存</translation>
         </message>
         <message>
             <source>Save as file</source>

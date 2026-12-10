@@ -1191,6 +1191,10 @@
             <translation>俄語</translation>
         </message>
         <message>
+            <source>Save</source>
+            <translation>儲存</translation>
+        </message>
+        <message>
             <source>Save as file</source>
             <translation>儲存為檔案</translation>
         </message>

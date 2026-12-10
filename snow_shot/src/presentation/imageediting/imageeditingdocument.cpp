@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QCoreApplication>
 #include <QPointer>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <cstring>
 #include <algorithm>
@@ -159,6 +160,15 @@ ImageEditingDocument::ImageEditingDocument(QObject* parent)
     m_runtime.setDocumentChangedHandler([this] {
         m_exportCache = {};
         if (!m_publishingStrip) {
+            if (!m_traveling && !m_inHostMutation) {
+                m_flattenRedoStack.clear();
+                if (!m_flattenUndoStack.isEmpty()) {
+                    if (m_canvasGestureActive)
+                        m_pendingCanvasGestureCommand = true;
+                    else
+                        recordPostFlattenCommand();
+                }
+            }
             pruneStripEdits();
             emit changed();
         }
@@ -182,6 +192,7 @@ bool ImageEditingDocument::load(const ImageEditingSource& source) {
     if (!restored)
         return false;
     m_image = std::move(image);
+    m_previewImage = {};
     if (m_image.devicePixelRatio() != 1)
         m_image.setDevicePixelRatio(1);
     m_originalFileName = source.originalFileName;
@@ -190,8 +201,14 @@ bool ImageEditingDocument::load(const ImageEditingSource& source) {
                              source.canvasRect.height() / m_image.height());
     m_samplingSources = exteriorSamplingSources(source.samplingSources, source.canvasRect);
     m_stripEdits.clear();
+    m_baseEdits.clear();
+    m_flattenUndoStack.clear();
+    m_flattenRedoStack.clear();
     m_serial = 0;
     ++m_baseGeneration;
+    m_flattenEpochId = 0;
+    m_canvasGestureActive = false;
+    m_pendingCanvasGestureCommand = false;
     updateSources();
     m_runtime.seedSmartEraseSnapshot(source.smartErase);
     m_saved = checkpoint();
@@ -259,6 +276,49 @@ ImageEditingDocument::prepareStrip(const StripRequest& request,
     return {std::move(delta), std::move(result), request.generation, image.cacheKey()};
 }
 
+void ImageEditingDocument::setPreviewImage(QImage image) {
+    if (m_previewImage.isNull() && image.isNull())
+        return;
+    m_previewImage = std::move(image);
+    emit previewImageChanged();
+}
+
+void ImageEditingDocument::clearPreviewImage() {
+    if (m_previewImage.isNull())
+        return;
+    m_previewImage = {};
+    emit previewImageChanged();
+}
+
+QImage ImageEditingDocument::renderFlattenedBaseImage() const {
+    if (m_image.isNull())
+        return {};
+    if (!m_runtime.hasDocumentContent())
+        return m_image;
+    const QColorSpace colorSpace = m_image.colorSpace();
+    const qreal dpr = m_image.devicePixelRatio();
+    const QRectF canvasRect = bounds();
+    const auto base = baseImageSources();
+    const auto smartEraseSeed = m_runtime.smartEraseSnapshot();
+    if (!smartEraseSeed.cacheKey().isEmpty()) {
+        const_cast<SnowCanvasRuntime&>(m_runtime).prepareSmartEraseForExport(smartEraseSeed, base,
+                                                                             canvasRect);
+    }
+    QList<CanvasExportSource> sources;
+    sources.reserve(base.size());
+    for (const auto& source : base)
+        sources.append({source.image, source.canvasRect, source.coverage});
+    QImage rendered = const_cast<SnowCanvasRuntime&>(m_runtime).renderToImage(
+        canvasRect, m_image.size(), sources, m_image);
+    if (rendered.isNull())
+        return {};
+    if (rendered.devicePixelRatio() != dpr)
+        rendered.setDevicePixelRatio(dpr);
+    if (colorSpace.isValid() && !rendered.colorSpace().isValid())
+        rendered.setColorSpace(colorSpace);
+    return rendered;
+}
+
 SnowCanvasStripResult ImageEditingDocument::applyStrip(PreparedStrip edit) {
     const auto& strip = edit.delta.strip;
     if (m_publishingStrip || edit.result.isNull() || edit.generation != m_baseGeneration ||
@@ -288,6 +348,8 @@ SnowCanvasStripResult ImageEditingDocument::applyStrip(PreparedStrip edit) {
     if (lifetime) {
         m_publishingStrip = false;
         if (applied == SnowCanvasStripResult::Applied) {
+            m_flattenRedoStack.clear();
+            recordPostFlattenCommand();
             pruneStripEdits();
             notifyBaseImageChanged();
         }
@@ -303,6 +365,91 @@ bool ImageEditingDocument::crop(CropAxis axis, int first, int last) {
                stripRequest({axis, std::min(first, last), -std::abs(first - last)}))) ==
            SnowCanvasStripResult::Applied;
 }
+bool ImageEditingDocument::applyBaseImage(QImage image) {
+    if (image.isNull() || m_image.isNull() || image.cacheKey() == m_image.cacheKey())
+        return false;
+    m_previewImage = {};
+    const auto before = baseState();
+    const auto token = ++m_serial;
+    {
+        QScopedValueRollback mutationGuard(m_inHostMutation, true);
+        if (!m_runtime.commitHostHistoryState(token))
+            return false;
+    }
+    m_flattenRedoStack.clear();
+    m_baseEdits.insert(token, BaseEditEntry{before, m_image, image});
+    m_image = std::move(image);
+    ++m_baseGeneration;
+    recordPostFlattenCommand();
+    pruneStripEdits();
+    updateSources();
+    notifyBaseImageChanged();
+    return true;
+}
+bool ImageEditingDocument::applyFlattenedBaseImage(QImage image) {
+    if (image.isNull() || m_image.isNull())
+        return false;
+    QByteArray serialized = m_runtime.serializeDocumentHistory();
+    if (serialized.isEmpty())
+        return false;
+    FlattenUndoEntry entry;
+    entry.preVectorHistory = std::move(serialized);
+    entry.preImage = m_image;
+    entry.preSamplingSources = m_samplingSources;
+    entry.preSmartErase = m_runtime.smartEraseSnapshot();
+    entry.preEpochId = m_flattenEpochId;
+    entry.stepsFromFlatten = 0;
+
+    m_previewImage = {};
+    m_canvasGestureActive = false;
+    m_pendingCanvasGestureCommand = false;
+    m_flattenRedoStack.clear();
+    {
+        QScopedValueRollback mutationGuard(m_inHostMutation, true);
+        if (!m_runtime.clearDocumentPreservingViewports())
+            return false;
+    }
+    // Existing outer flatten checkpoints count this flatten+transform as 1 command.
+    recordPostFlattenCommand();
+    m_flattenUndoStack.append(std::move(entry));
+    m_stripEdits.clear();
+    m_baseEdits.clear();
+    m_image = std::move(image);
+    ++m_baseGeneration;
+    m_flattenEpochId = ++m_nextFlattenEpochId;
+    updateSources();
+    notifyBaseImageChanged();
+    return true;
+}
+void ImageEditingDocument::setCanvasGestureActive(bool active) {
+    if (m_canvasGestureActive == active)
+        return;
+    m_canvasGestureActive = active;
+    if (active) {
+        m_pendingCanvasGestureCommand = false;
+    } else if (std::exchange(m_pendingCanvasGestureCommand, false)) {
+        recordPostFlattenCommand();
+        emit changed();
+    }
+}
+bool ImageEditingDocument::canUndo() const {
+    return m_runtime.canUndo() || !m_flattenUndoStack.isEmpty();
+}
+bool ImageEditingDocument::canRedo() const {
+    return m_runtime.canRedo() || !m_flattenRedoStack.isEmpty();
+}
+void ImageEditingDocument::recordPostFlattenCommand() {
+    for (auto& entry : m_flattenUndoStack)
+        ++entry.stepsFromFlatten;
+    while (!m_flattenUndoStack.isEmpty() &&
+           m_flattenUndoStack.first().stepsFromFlatten > kMaxVectorUndoCommandsAfterFlatten) {
+        m_flattenUndoStack.removeFirst();
+    }
+}
+void ImageEditingDocument::adjustFlattenStepDistances(int delta) {
+    for (auto& entry : m_flattenUndoStack)
+        entry.stepsFromFlatten = std::max(0, entry.stepsFromFlatten + delta);
+}
 ImageEditingDocument::HistoryTransition ImageEditingDocument::historyTransition(bool redo) const {
     HistoryTransition transition;
     transition.redo = redo;
@@ -311,18 +458,30 @@ ImageEditingDocument::HistoryTransition ImageEditingDocument::historyTransition(
     transition.revision = m_runtime.documentRevision();
     transition.generation = m_baseGeneration;
     transition.sourceKey = m_image.cacheKey();
+    if (!redo && !m_runtime.canUndo() && !m_flattenUndoStack.isEmpty()) {
+        transition.flattenBoundary = true;
+        return transition;
+    }
+    if (redo && !m_runtime.canRedo() && !m_flattenRedoStack.isEmpty()) {
+        transition.flattenBoundary = true;
+        return transition;
+    }
     if (transition.nextState != transition.state) {
-        const auto entry = m_stripEdits.constFind(redo ? transition.nextState : transition.state);
+        const auto key = redo ? transition.nextState : transition.state;
+        const auto entry = m_stripEdits.constFind(key);
         if (entry != m_stripEdits.cend()) {
             transition.sourceImage = m_image;
             transition.delta = entry->delta;
+        } else if (const auto edit = m_baseEdits.constFind(key); edit != m_baseEdits.cend()) {
+            transition.baseEdit = true;
+            transition.result = redo ? edit->afterImage : edit->beforeImage;
         }
     }
     return transition;
 }
 void ImageEditingDocument::prepareHistoryTransition(HistoryTransition& transition,
                                                     const std::function<bool()>& cancelled) {
-    if (transition.sourceImage.isNull())
+    if (transition.flattenBoundary || transition.sourceImage.isNull() || transition.baseEdit)
         return;
     const QImage source = std::exchange(transition.sourceImage, {});
     const bool insert = transition.redo == transition.delta.strip.expands();
@@ -332,30 +491,129 @@ void ImageEditingDocument::prepareHistoryTransition(HistoryTransition& transitio
         transition.result = {};
 }
 bool ImageEditingDocument::applyHistoryTransition(HistoryTransition transition) {
-    if (m_publishingStrip || m_baseGeneration != transition.generation ||
-        baseState() != transition.state || m_image.cacheKey() != transition.sourceKey ||
-        m_runtime.documentRevision() != transition.revision ||
+    if (m_publishingStrip || m_image.cacheKey() != transition.sourceKey ||
+        m_runtime.documentRevision() != transition.revision)
+        return false;
+    if (transition.flattenBoundary) {
+        m_previewImage = {};
+        m_canvasGestureActive = false;
+        m_pendingCanvasGestureCommand = false;
+        QScopedValueRollback travelingGuard(m_traveling, true);
+        if (!transition.redo) {
+            if (m_runtime.canUndo() || m_flattenUndoStack.isEmpty())
+                return false;
+            const FlattenUndoEntry entry = m_flattenUndoStack.takeLast();
+            QByteArray postHistory = m_runtime.serializeDocumentHistory();
+            if (!m_runtime.restoreDocumentHistoryPreservingEditorStyles(entry.preVectorHistory)) {
+                m_flattenUndoStack.append(entry);
+                return false;
+            }
+            FlattenRedoEntry redoEntry;
+            redoEntry.flattenEntry = entry;
+            redoEntry.postVectorHistory = std::move(postHistory);
+            redoEntry.postImage = m_image;
+            redoEntry.postSamplingSources = m_samplingSources;
+            redoEntry.postSmartErase = m_runtime.smartEraseSnapshot();
+            redoEntry.postEpochId = m_flattenEpochId;
+            redoEntry.postSerial = m_serial;
+            redoEntry.postStripEdits = m_stripEdits;
+            redoEntry.postBaseEdits = m_baseEdits;
+            redoEntry.postBaseGeneration = m_baseGeneration;
+            m_flattenRedoStack.append(std::move(redoEntry));
+            adjustFlattenStepDistances(-1);
+            m_image = entry.preImage;
+            m_samplingSources = entry.preSamplingSources;
+            m_runtime.seedSmartEraseSnapshot(entry.preSmartErase);
+            m_flattenEpochId = entry.preEpochId;
+            m_stripEdits.clear();
+            m_baseEdits.clear();
+            ++m_baseGeneration;
+            updateSources();
+            notifyBaseImageChanged();
+            return true;
+        }
+        if (m_runtime.canRedo() || m_flattenRedoStack.isEmpty())
+            return false;
+        const FlattenRedoEntry redoEntry = m_flattenRedoStack.takeLast();
+        const bool restored = !redoEntry.postVectorHistory.isEmpty()
+                                  ? m_runtime.restoreDocumentHistoryPreservingEditorStyles(
+                                        redoEntry.postVectorHistory)
+                                  : m_runtime.clearDocumentPreservingViewports();
+        if (!restored) {
+            m_flattenRedoStack.append(redoEntry);
+            return false;
+        }
+        adjustFlattenStepDistances(1);
+        m_flattenUndoStack.append(redoEntry.flattenEntry);
+        m_image = redoEntry.postImage;
+        m_samplingSources = redoEntry.postSamplingSources;
+        m_runtime.seedSmartEraseSnapshot(redoEntry.postSmartErase);
+        m_flattenEpochId = redoEntry.postEpochId;
+        m_serial = redoEntry.postSerial;
+        m_stripEdits = redoEntry.postStripEdits;
+        m_baseEdits = redoEntry.postBaseEdits;
+        ++m_baseGeneration;
+        updateSources();
+        notifyBaseImageChanged();
+        return true;
+    }
+    if (m_baseGeneration != transition.generation || baseState() != transition.state ||
         m_runtime.hostHistoryState(transition.redo ? 1 : -1) != transition.nextState)
         return false;
-    if (transition.state == transition.nextState)
-        return transition.redo ? m_runtime.redo() : m_runtime.undo();
+    if (transition.state == transition.nextState) {
+        QScopedValueRollback travelingGuard(m_traveling, true);
+        const bool ok = transition.redo ? m_runtime.redo() : m_runtime.undo();
+        if (ok) {
+            m_canvasGestureActive = false;
+            m_pendingCanvasGestureCommand = false;
+            adjustFlattenStepDistances(transition.redo ? 1 : -1);
+        }
+        return ok;
+    }
     if (transition.result.isNull())
         return false;
+    if (transition.baseEdit) {
+        m_previewImage = {};
+        m_canvasGestureActive = false;
+        m_pendingCanvasGestureCommand = false;
+        bool ok = false;
+        {
+            QScopedValueRollback travelingGuard(m_traveling, true);
+            ok = transition.redo ? m_runtime.redo() : m_runtime.undo();
+        }
+        if (!ok)
+            return false;
+        adjustFlattenStepDistances(transition.redo ? 1 : -1);
+        m_image = std::move(transition.result);
+        ++m_baseGeneration;
+        updateSources();
+        notifyBaseImageChanged();
+        return true;
+    }
 
     const auto sources = baseImageSources(transition.result);
     const QPointer<ImageEditingDocument> lifetime(this);
     m_publishingStrip = true;
-    const bool applied =
-        m_runtime.travelHostStripHistory(transition.redo, transition.nextState, sources, [&] {
-            m_image = std::move(transition.result);
-            m_baseSources = sources;
-            ++m_baseGeneration;
-            m_exportCache = {};
-        });
+    bool applied = false;
+    {
+        QScopedValueRollback travelingGuard(m_traveling, true);
+        applied =
+            m_runtime.travelHostStripHistory(transition.redo, transition.nextState, sources, [&] {
+                m_image = std::move(transition.result);
+                m_baseSources = sources;
+                ++m_baseGeneration;
+                m_exportCache = {};
+            });
+    }
     if (lifetime) {
         m_publishingStrip = false;
-        if (applied)
+        if (applied) {
+            m_previewImage = {};
+            m_canvasGestureActive = false;
+            m_pendingCanvasGestureCommand = false;
+            adjustFlattenStepDistances(transition.redo ? 1 : -1);
             notifyBaseImageChanged();
+        }
     }
     return applied;
 }
@@ -368,14 +626,29 @@ void ImageEditingDocument::pruneStripEdits() {
     if (m_runtime.canRedo())
         return;
     QSet<quint64> retained;
-    auto entry = m_stripEdits.constFind(baseState());
-    while (entry != m_stripEdits.cend()) {
-        retained.insert(entry.key());
-        entry = m_stripEdits.constFind(entry->before);
+    for (quint64 state = baseState(); state;) {
+        if (const auto strip = m_stripEdits.constFind(state); strip != m_stripEdits.cend()) {
+            retained.insert(state);
+            state = strip->before;
+            continue;
+        }
+        const auto edit = m_baseEdits.constFind(state);
+        if (edit == m_baseEdits.cend())
+            break;
+        retained.insert(state);
+        state = edit->before;
     }
+    // A host entry is published just before its Qt delta is installed.
+    if (baseState() && !retained.contains(baseState()))
+        return;
     for (auto it = m_stripEdits.begin(); it != m_stripEdits.end();)
         if (!retained.contains(it.key()))
             it = m_stripEdits.erase(it);
+        else
+            ++it;
+    for (auto it = m_baseEdits.begin(); it != m_baseEdits.end();)
+        if (!retained.contains(it.key()))
+            it = m_baseEdits.erase(it);
         else
             ++it;
 }
@@ -410,19 +683,25 @@ QByteArray ImageEditingDocument::checkpoint() const {
     if (bytes.isEmpty())
         return QByteArrayLiteral("unserializable:") +
                QByteArray::number(m_runtime.documentRevision()) + ":" +
-               QByteArray::number(baseState());
+               QByteArray::number(baseState()) + ":" + QByteArray::number(m_flattenEpochId);
     const auto state = baseState();
+    const auto epoch = m_flattenEpochId;
     if (!m_checkpointContent.isEmpty() && bytes.constData() == m_checkpointContent.constData() &&
-        state == m_checkpointBaseState)
+        state == m_checkpointBaseState && epoch == m_checkpointFlattenEpochId)
         return m_checkpoint;
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(bytes);
     hash.addData(QByteArray::number(state));
+    if (epoch != 0) {
+        hash.addData(QByteArrayLiteral(":flatten:"));
+        hash.addData(QByteArray::number(epoch));
+    }
     m_checkpoint = hash.result();
     // Share the runtime's bounded cache; retaining the bytes also makes identity comparisons
     // safe when a different runtime happens to have the same document revision.
     m_checkpointContent = bytes.size() <= 16 * 1024 * 1024 ? bytes : QByteArray{};
     m_checkpointBaseState = state;
+    m_checkpointFlattenEpochId = epoch;
     return m_checkpoint;
 }
 bool ImageEditingDocument::dirty() const {

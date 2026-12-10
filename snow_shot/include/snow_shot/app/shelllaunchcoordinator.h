@@ -19,14 +19,19 @@ class ShellLaunchCoordinator final {
         bool autostart = false;
         bool foreground = false;
         QStringList paths;
+        QStringList viewPaths;
         QStringList fileArguments;
         QStringList unsupportedPaths;
     };
     struct Intent {
         QStringList paths;
+        QStringList viewPaths;
         QStringList fileArguments;
         bool foreground = false;
 
+        [[nodiscard]] bool isEmpty() const {
+            return paths.isEmpty() && viewPaths.isEmpty() && fileArguments.isEmpty();
+        }
         // Normal replay arguments omit updater-private flags. An empty intent is not a launch.
         [[nodiscard]] QStringList replayArguments() const;
     };

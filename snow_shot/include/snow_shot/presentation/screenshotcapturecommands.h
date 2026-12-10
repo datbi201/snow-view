@@ -106,9 +106,11 @@ inline constexpr ScreenshotCaptureCommand screenshotCaptureCommands[] = {
      {},
      false,
      true},
+    // SnowView: the toolbar "quick-save" item became "save" in 1.6.5-0.4. The global
+    // quick-save capture action still runs quickSaveSelection; the toolbar item emits Save.
     {ScreenshotController::CaptureAction::QuickSave,
-     QLatin1StringView("quick_save"),
-     QLatin1StringView("quick-save"),
+     QLatin1StringView("save"),
+     QLatin1StringView("save"),
      &ScreenshotToolbarCommandSink::quickSaveSelection,
      {},
      true,

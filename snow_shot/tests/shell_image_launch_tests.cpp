@@ -61,13 +61,42 @@ void launchArguments() {
                 !parseShellImageLaunchRequest(secondCopy).requested,
             "a normal launch from another installation retains foreground activation, including "
             "legacy IPC frames that still contain the sender's executable");
+    // SnowView 1.6.9-0.5: positional images open in the viewer (not pinned); documents keep
+    // the upstream pin route.
     const auto forwarded = processLaunchOperands(secondCopy + windowsPaths);
-    require(forwarded == shellImageLaunchArguments(windowsPaths) &&
-                parseShellImageLaunchRequest(forwarded).paths == windowsPaths,
-            "Open with forwards every positional file as a typed operand");
+    require(forwarded == shellImageViewLaunchArguments(windowsPaths) &&
+                parseShellImageLaunchRequest(forwarded).viewPaths == windowsPaths &&
+                parseShellImageLaunchRequest(forwarded).paths.isEmpty(),
+            "Open with forwards every positional image as a typed viewer operand");
+    const QString document = QStringLiteral("C:\\docs\\report.pdf");
+    require(processLaunchOperands(secondCopy + QStringList{document}) ==
+                shellImageLaunchArguments({document}),
+            "Open with keeps non-image documents on the pin route");
+    const auto viewRequest =
+        parseShellImageLaunchRequest(shellImageViewLaunchArguments(windowsPaths));
+    require(viewRequest.replayArguments == shellImageViewLaunchArguments(windowsPaths),
+            "viewer operands replay with their own flag across updater relaunches");
     require(parseShellImageLaunchRequest(shellImageLaunchArguments(windowsPaths)).paths ==
                 windowsPaths,
             "drive and UNC operands survive forwarding without command-string parsing");
+    const auto viewArguments = shellImageViewLaunchArguments(windowsPaths);
+    const auto viewParsed = parseShellImageLaunchRequest(viewArguments);
+    require(viewParsed.requested && viewParsed.valid && viewParsed.paths.isEmpty() &&
+                viewParsed.viewPaths == windowsPaths,
+            "view launch flag routes image operands separately from pin operands");
+    auto mixedArguments = shellImageLaunchArguments({windowsPaths.first()});
+    mixedArguments.append(shellImageViewLaunchArguments({windowsPaths.last()}));
+    const auto mixedParsed = parseShellImageLaunchRequest(mixedArguments);
+    require(mixedParsed.requested && mixedParsed.valid &&
+                mixedParsed.paths == QStringList{windowsPaths.first()} &&
+                mixedParsed.viewPaths == QStringList{windowsPaths.last()},
+            "mixed edit and view flags keep separate operand lists in one launch");
+    const QString viewFlag = QStringLiteral("--view-with-snow-shot");
+    require(parseShellImageLaunchRequest({viewFlag}).requested &&
+                !parseShellImageLaunchRequest({viewFlag}).valid &&
+                parseShellImageLaunchRequest({viewFlag, QStringLiteral("relative.png")})
+                    .viewPaths.isEmpty(),
+            "malformed view shell operands reject the whole request");
 #endif
 }
 

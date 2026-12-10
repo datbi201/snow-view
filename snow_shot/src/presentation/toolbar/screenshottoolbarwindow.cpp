@@ -343,8 +343,6 @@ void ScreenshotToolbarWindow::connectActionCommands(ScreenshotToolPalette& toolP
     connect(&toolPalette, &ScreenshotToolPalette::pinWindowRequested, this, [this]() {
         m_commands.invoke(&ScreenshotToolbarCommandSink::pinWindowSelectionToScreen);
     });
-    connect(&toolPalette, &ScreenshotToolPalette::quickSaveRequested, this,
-            [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::quickSaveSelection); });
     connect(&toolPalette, &ScreenshotToolPalette::airDropRequested, this,
             [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::airDropSelection); });
     connect(&toolPalette, &ScreenshotToolPalette::printRequested, this,
@@ -352,6 +350,8 @@ void ScreenshotToolbarWindow::connectActionCommands(ScreenshotToolPalette& toolP
     connect(&toolPalette, &ScreenshotToolPalette::cloudUploadRequested, this,
             [this] { m_commands.invoke(&ScreenshotToolbarCommandSink::uploadSelectionToCloud); });
     connect(&toolPalette, &ScreenshotToolPalette::saveRequested, this,
+            [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::saveSelectionToFile); });
+    connect(&toolPalette, &ScreenshotToolPalette::saveAsRequested, this,
             [this]() { m_commands.invoke(&ScreenshotToolbarCommandSink::saveSelectionToFile); });
     connect(&toolPalette, &ScreenshotToolPalette::imageEditingRequested, this, [this] {
         m_commands.invoke(&ScreenshotToolbarCommandSink::openSelectionInImageEditor);
@@ -423,7 +423,6 @@ void ScreenshotToolbarWindow::connectStyleCommands(ScreenshotToolPalette& toolPa
 
     connect(&toolPalette, &ScreenshotToolPalette::autoFilterCategoryRequested, this,
             [this](const QString& category) { m_commands.fillAutoFilterCategory(category); });
-
 
     connect(&toolPalette, &ScreenshotToolPalette::watermarkPreviewChanged, this,
             [this](const SnowCanvasWatermarkConfig& config) {

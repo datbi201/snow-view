@@ -102,11 +102,13 @@ void everySnowShotEntryRenders() {
     const auto registered = icons::registerWith(renderer);
     require(registered.ok(), "Snow Shot pack registration should succeed");
     const adqt::icons::IconPack* staticPack = icons::pack().staticPack();
-    require(staticPack != nullptr && staticPack->entryCount == 238,
+    require(staticPack != nullptr && staticPack->entryCount == 239,
             "Snow Shot pack should contain all project-owned icon entries");
     require(adqt::icons::describeIcon(icons::outlined::FitToWindow()).key.name ==
                 QStringLiteral("fit-to-window"),
             "fit to window should resolve to its project-owned icon");
+    require(adqt::icons::describeIcon(icons::outlined::Crop()).key.name == QStringLiteral("crop"),
+            "crop tool should resolve to its project-owned icon");
     require(adqt::icons::describeIcon(icons::outlined::CreditsCoin()).key.name ==
                 QStringLiteral("credits-coin"),
             "account credits should resolve to their project-owned coin icon");

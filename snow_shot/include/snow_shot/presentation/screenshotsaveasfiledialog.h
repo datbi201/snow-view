@@ -31,7 +31,8 @@ struct ScreenshotSaveDialogState {
     bool lockAspectRatio = true;
     [[nodiscard]] static ScreenshotSaveDialogState
     initial(QSize sourceSize, const QDateTime& timestamp = QDateTime::currentDateTime(),
-            const snow_shot::storage::ScreenshotExportContext& names = {});
+            const snow_shot::storage::ScreenshotExportContext& names = {},
+            const QString& initialFilePath = {});
     void setDimension(bool width, int value);
     [[nodiscard]] int maximumDimension() const;
     [[nodiscard]] QString imageValidationError() const;
@@ -59,12 +60,14 @@ class ScreenshotSaveAsFileDialog final {
     open(QObject* lifetime, QWidget* owner, std::shared_ptr<ScreenshotExportArtifact> source,
          Saved saved = {}, Finished finished = {}, QWidget* stackingOwner = nullptr,
          Qt::WindowModality modality = Qt::ApplicationModal, BeforeWrite beforeWrite = {},
-         bool retainFile = false, ResultActions resultActions = ResultActions::Standard);
+         bool retainFile = false, ResultActions resultActions = ResultActions::Standard,
+         const QString& initialFilePath = {});
     [[nodiscard]] static bool open(QObject* lifetime, QWidget* owner, const QImage& image,
                                    Saved saved = {}, Finished finished = {},
                                    QWidget* stackingOwner = nullptr,
                                    Qt::WindowModality modality = Qt::ApplicationModal,
-                                   BeforeWrite beforeWrite = {}, bool retainFile = false);
+                                   BeforeWrite beforeWrite = {}, bool retainFile = false,
+                                   const QString& initialFilePath = {});
 };
 
 #endif // SNOW_SHOT_PRESENTATION_SCREENSHOTSAVEASFILEDIALOG_H

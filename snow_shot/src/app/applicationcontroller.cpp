@@ -346,32 +346,31 @@ class ApplicationController::Impl {
 #endif
                 systemTray.showCaptureMessage(message, true);
             });
-        QObject::connect(&globalMouseManager, &presentation::GlobalMouseManager::dragEvent, &q,
-                         [this](const presentation::GlobalMouseDragEvent& event) {
-                             using Kind = presentation::GlobalMouseDragEvent::Kind;
-                             if (event.kind == Kind::Begin) {
-                                 const QPointer<ApplicationController> lifetime(&q);
-                                 static_cast<void>(actionGate.beginGesture(
-                                     [this, lifetime, id = event.id] {
-                                         if (lifetime)
-                                             globalMouseManager.cancelGesture(id);
-                                     },
-                                     [this, event] { dispatchGlobalMouseEvent(event); },
-                                     [this, event] {
-                                         using Admission =
-                                             presentation::AppPermissionService::Admission;
-                                         return allowPermissions(
-                                             presentation::requiredPermissions(
-                                                 event.action, permissions.microphoneEnabled()),
-                                             event.fromSettingsButton
-                                                 ? Admission::CheckedAtGesturePress
-                                                 : Admission::Fresh);
-                                     }));
-                                 return;
-                             }
-                             static_cast<void>(actionGate.dispatch(
-                                 [this, event]() { dispatchGlobalMouseEvent(event); }));
-                         });
+        QObject::connect(
+            &globalMouseManager, &presentation::GlobalMouseManager::dragEvent, &q,
+            [this](const presentation::GlobalMouseDragEvent& event) {
+                using Kind = presentation::GlobalMouseDragEvent::Kind;
+                if (event.kind == Kind::Begin) {
+                    const QPointer<ApplicationController> lifetime(&q);
+                    static_cast<void>(actionGate.beginGesture(
+                        [this, lifetime, id = event.id] {
+                            if (lifetime)
+                                globalMouseManager.cancelGesture(id);
+                        },
+                        [this, event] { dispatchGlobalMouseEvent(event); },
+                        [this, event] {
+                            using Admission = presentation::AppPermissionService::Admission;
+                            return allowPermissions(
+                                presentation::requiredPermissions(event.action,
+                                                                  permissions.microphoneEnabled()),
+                                event.fromSettingsButton ? Admission::CheckedAtGesturePress
+                                                         : Admission::Fresh);
+                        }));
+                    return;
+                }
+                static_cast<void>(
+                    actionGate.dispatch([this, event]() { dispatchGlobalMouseEvent(event); }));
+            });
         auto& applicationStorage = storage::ApplicationStorage::instance();
         auto* stacking = groupManager.stackingCoordinator();
         QObject::connect(&applicationStorage, &storage::ApplicationStorage::checkpointRequested,
@@ -1091,14 +1090,36 @@ class ApplicationController::Impl {
                 ready)
                 ready();
         };
+        // SnowView: viewer launches open one image editing window (with its folder filmstrip)
+        // instead of a pinned window. Consecutive operands share a window, as in 1.6.5-0.4.
+        QStringList plainViews;
+        auto dispatchViews = [&](QStringList paths) {
+            if (paths.isEmpty())
+                return;
+            auto ready = completion.take();
+            if (!actionGate.dispatch([this, paths = std::move(paths), ready]() mutable {
+                    ensureImageEditingWindowCoordinator().presentViewerFiles(paths);
+                    if (ready)
+                        ready();
+                }) &&
+                ready)
+                ready();
+        };
         for (qsizetype i = 0; i + 1 < arguments.size(); i += 2) {
             const auto flag = arguments.at(i);
             const auto operand = arguments.at(i + 1);
             if (flag == u"--edit-with-snow-shot") {
+                dispatchViews(std::exchange(plainViews, {}));
                 plainPins.append(operand);
                 continue;
             }
+            if (arguments.at(i) == u"--view-with-snow-shot") {
+                dispatch(ShellAction::Pin, std::exchange(plainPins, {}));
+                plainViews.append(operand);
+                continue;
+            }
             dispatch(ShellAction::Pin, std::exchange(plainPins, {}));
+            dispatchViews(std::exchange(plainViews, {}));
             if (const auto action = shellFileAction(flag)) {
                 dispatch(*action, {operand});
                 continue;
@@ -1136,6 +1157,7 @@ class ApplicationController::Impl {
             dispatch(action, std::move(paths));
         }
         dispatch(ShellAction::Pin, std::move(plainPins));
+        dispatchViews(std::move(plainViews));
     }
 
     void preserveShellLaunchForUpdate(const ShellLaunchCoordinator::Request& request) {
@@ -1988,14 +2010,13 @@ class ApplicationController::Impl {
                              QuickActionRouting routing = QuickActionRouting::Default,
                              CaptureOrigin origin = CaptureOrigin::Other) {
         runtime::RuntimeActivityTracker::shared().markActivity();
-        static_cast<void>(actionGate.dispatch(
-            [this, action, routing, origin] {
-                dispatchAvailableQuickAction(action, routing, origin);
-            },
-            [this, action] {
-                return allowPermissions(
-                    presentation::requiredPermissions(action, permissions.microphoneEnabled()));
-            }));
+        static_cast<void>(
+            actionGate.dispatch([this, action, routing,
+                                 origin] { dispatchAvailableQuickAction(action, routing, origin); },
+                                [this, action] {
+                                    return allowPermissions(presentation::requiredPermissions(
+                                        action, permissions.microphoneEnabled()));
+                                }));
     }
 
     void dispatchAvailableQuickAction(presentation::GlobalShortcutAction action,
