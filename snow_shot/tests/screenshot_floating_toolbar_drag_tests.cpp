@@ -216,6 +216,10 @@ class NoOpToolbarCommands final : public ScreenshotToolbarCommandSink {
     void printSelection() override {
         ++printCount;
     }
+    int saveCount = 0;
+    void saveSelectionToFile() override {
+        ++saveCount;
+    }
     int quickSaveCount = 0;
     void quickSaveSelection() override {
         ++quickSaveCount;
@@ -1959,6 +1963,116 @@ void screenshotActionLayoutReloadIsWindowScopedAndFitsThePreset() {
     }
 }
 
+void unstackedDrawingAndActionLayoutsDoNotClipLeadingTools() {
+    QTemporaryDir temporary;
+    require(temporary.isValid(), "failed to create isolated unstacked-layout test storage");
+    const QString executableDirectory = QDir(temporary.path()).filePath(QStringLiteral("bin"));
+    require(QDir().mkpath(executableDirectory),
+            "failed to create the unstacked-layout test executable directory");
+
+    auto& applicationStorage = snow_shot::storage::ApplicationStorage::instance();
+    require(applicationStorage.initialize({executableDirectory, temporary.path(), 60000}).success,
+            "failed to initialize isolated unstacked-layout test storage");
+    const auto storageLifetime = qScopeGuard([&] { applicationStorage.shutdown(); });
+
+    const snow_shot::storage::ScreenshotToolbarLayout wideDrawingLayout{
+        {{QStringLiteral("select")},
+         {QStringLiteral("select-separator")},
+         {QStringLiteral("text")},
+         {QStringLiteral("shape")},
+         {QStringLiteral("line")},
+         {QStringLiteral("bracket"), QStringLiteral("angle"), QStringLiteral("distance"),
+          QStringLiteral("arrow")},
+         {QStringLiteral("free-draw")},
+         {QStringLiteral("highlighter")},
+         {QStringLiteral("serial-number")},
+         {QStringLiteral("speech-bubble")},
+         {QStringLiteral("spotlight")},
+         {QStringLiteral("magnifier")},
+         {QStringLiteral("filter")},
+         {QStringLiteral("eraser")},
+         {QStringLiteral("watermark")},
+         {QStringLiteral("separator")},
+         {QStringLiteral("undo")},
+         {QStringLiteral("redo")}},
+        {}};
+    const snow_shot::storage::ScreenshotToolbarLayout wideActionLayout{
+        {{QStringLiteral("convert-to-html")},
+         {QStringLiteral("convert-to-markdown")},
+         {QStringLiteral("document-recognition")},
+         {QStringLiteral("latex-recognition")},
+         {QStringLiteral("table-recognition")},
+         {QStringLiteral("barcode-recognition")},
+         {QStringLiteral("record-screen")},
+         {QStringLiteral("pin-window-to-screen"), QStringLiteral("pin-to-screen")},
+         {QStringLiteral("text-recognition")},
+         {QStringLiteral("text-translation")},
+         {QStringLiteral("scrolling-screenshot")},
+         {QStringLiteral("save")},
+         {QStringLiteral("image-editing"), QStringLiteral("upload-to-cloud"),
+          QStringLiteral("print"), QStringLiteral("save-as-file")},
+         {QStringLiteral("separator")},
+         {QStringLiteral("cancel")},
+         {QStringLiteral("copy")}},
+        {}};
+    const snow_shot::storage::ScreenshotToolbarSettings toolbarSettings;
+    require(toolbarSettings.setLayout(snow_shot::storage::ScreenshotToolbarLayoutKind::DrawingTools,
+                                      wideDrawingLayout),
+            "failed to persist wide drawing toolbar layout");
+    require(toolbarSettings.setLayout(snow_shot::storage::ScreenshotToolbarLayoutKind::ActionTools,
+                                      wideActionLayout),
+            "failed to persist wide action toolbar layout");
+
+    NoOpToolbarCommands commands;
+    ScreenshotToolbarWindow window(commands);
+    for (const QString& sizeSetting : {QStringLiteral("normal"), QStringLiteral("small")}) {
+        window.setToolbarSize(sizeSetting);
+        window.palette()->setActiveTool(ScreenshotToolPalette::Tool::Move);
+        window.prepareForDisplay();
+        settleQueuedRefreshes();
+
+        require(window.palette() != nullptr && window.palette()->pos().x() >= 0,
+                "wide unstacked toolbar palette must not be pushed to negative X");
+        require(window.size().width() >= window.palette()->size().width(),
+                "floating toolbar window must expand to fit unstacked drawing and action rows");
+        requireDynamicToolbarContentFits(
+            window,
+            "all unstacked drawing and action toolbar panels must fit inside window.rect()");
+
+        QWidget* dragHandle = window.palette()->dragHandle();
+        require(dragHandle != nullptr && !dragHandle->isHidden(),
+                "drag handle must remain visible when wide layout expands the window");
+        const QRect handleRect(dragHandle->mapTo(&window, QPoint(0, 0)), dragHandle->size());
+        require(window.rect().contains(handleRect.topLeft()) &&
+                    window.rect().contains(handleRect.bottomRight()),
+                "drag handle must not be clipped by the left edge of the toolbar window");
+
+        adqt::widgets::AdButton* textButton = nullptr;
+        adqt::widgets::AdButton* selectButton = nullptr;
+        for (adqt::widgets::AdButton* button :
+             window.palette()->findChildren<adqt::widgets::AdButton*>()) {
+            const QString name = button->accessibleName();
+            if (name == QStringLiteral("Text")) {
+                textButton = button;
+            } else if (name == QStringLiteral("Select elements")) {
+                selectButton = button;
+            }
+        }
+        require(selectButton != nullptr && !selectButton->isHidden(),
+                "Select elements button must remain visible in wide unstacked toolbar");
+        require(textButton != nullptr && !textButton->isHidden(),
+                "Text button must remain visible in wide unstacked toolbar");
+        const QRect selectRect(selectButton->mapTo(&window, QPoint(0, 0)), selectButton->size());
+        const QRect textRect(textButton->mapTo(&window, QPoint(0, 0)), textButton->size());
+        require(window.rect().contains(selectRect.topLeft()) &&
+                    window.rect().contains(selectRect.bottomRight()),
+                "Select elements button must sit inside the window bounds");
+        require(window.rect().contains(textRect.topLeft()) &&
+                    window.rect().contains(textRect.bottomRight()),
+                "Text button must sit inside the window bounds without left clipping");
+    }
+}
+
 void floatingToolbarsUseTheFixedWindowPreset() {
     constexpr QSize normalPreset(1242, 142);
     constexpr QSize smallPreset(994, 114);
@@ -2753,7 +2867,8 @@ void macosToolbarCrossDisplayDrag() {
                     const QPoint offset = (QPointF(delta) * step / steps).toPoint();
                     drag.moveTo(pointerStart + offset);
                     if (window.contentPosition() != start + offset || window.size() != size)
-                        qWarning() << "Toolbar drag" << "expected" << start + offset << "actual"
+                        qWarning() << "Toolbar drag"
+                                   << "expected" << start + offset << "actual"
                                    << window.contentPosition() << "size" << window.size() << size
                                    << "pointer" << pointerStart + offset;
                     require(window.contentPosition() == start + offset && window.size() == size,
@@ -3250,12 +3365,13 @@ int main(int argc, char* argv[]) {
             window.palette()->printRequested();
             require(commands.printCount == 1,
                     "Print must forward exactly one command to the screenshot sink");
-            window.palette()->quickSaveRequested();
-            require(commands.quickSaveCount == 1,
-                    "screenshot Quick save must forward exactly one command");
             window.palette()->saveRequested();
-            require(commands.quickSaveCount == 1 && commands.printCount == 1,
-                    "manual Save must not dispatch Print or Quick save");
+            require(
+                commands.saveCount == 1 && commands.printCount == 1,
+                "Save must forward one command to saveSelectionToFile without dispatching Print");
+            window.palette()->saveAsRequested();
+            require(commands.saveCount == 2 && commands.printCount == 1,
+                    "Save As must forward one command to saveSelectionToFile");
             return 0;
         }
         if (app.arguments().contains(QStringLiteral("--keyboard-focus-only"))) {
@@ -3306,10 +3422,12 @@ int main(int argc, char* argv[]) {
         if (app.arguments().contains(QStringLiteral("--toolbar-size-only"))) {
             screenshotToolbarSizeMultiplierSurvivesCaptureReset();
             floatingToolbarsUseTheFixedWindowPreset();
+            unstackedDrawingAndActionLayoutsDoNotClipLeadingTools();
             return 0;
         }
         if (app.arguments().contains(QStringLiteral("--action-layout-only"))) {
             screenshotActionLayoutReloadIsWindowScopedAndFitsThePreset();
+            unstackedDrawingAndActionLayoutsDoNotClipLeadingTools();
             return 0;
         }
         if (app.arguments().contains(QStringLiteral("--recording-hit-test-only"))) {
@@ -3343,6 +3461,7 @@ int main(int argc, char* argv[]) {
         unchangedShadowMarginsAreNoOps();
         screenshotToolbarSizeMultiplierSurvivesCaptureReset();
         floatingToolbarsUseTheFixedWindowPreset();
+        unstackedDrawingAndActionLayoutsDoNotClipLeadingTools();
         scrollingModeRequestsPresentationReposition();
         firstDisplayUsesThePreparedToolbarGeometry();
         captureResetRestoresTheNormalFrameAnchor();

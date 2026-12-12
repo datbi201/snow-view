@@ -439,8 +439,8 @@ void ScreenshotToolPaletteHost::syncPalettePosition() {
     }
 
     const QPoint palettePosition(
-        m_frameSize.width() - paletteSize.width(),
-        m_anchorPaletteToBottom ? m_frameSize.height() - paletteSize.height() : 0);
+        std::max(0, m_frameSize.width() - paletteSize.width()),
+        m_anchorPaletteToBottom ? std::max(0, m_frameSize.height() - paletteSize.height()) : 0);
     if (m_palette->pos() != palettePosition) {
         m_palette->move(palettePosition);
     }

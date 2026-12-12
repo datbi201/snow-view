@@ -840,10 +840,11 @@ bool ScreenshotFloatingToolPaletteWindow::commitGeometryUpdate(bool preserveCont
                                  : currentWindowDevicePixelRatio();
     const QPoint newContentOffset = contentOffset();
     const QRect newMainToolbarRect = mainToolbarContentRect();
+    const bool windowSizeChanged = m_lastAppliedWindowSize != windowSize;
     const bool changed =
         m_lastAppliedWindowDevicePixelRatio <= 0.0 ||
         !qFuzzyCompare(m_lastAppliedWindowDevicePixelRatio + 1.0, currentDpr + 1.0) ||
-        m_lastAppliedWindowSize != windowSize || size() != windowSize ||
+        windowSizeChanged || size() != windowSize ||
         m_lastAppliedContentOffset != newContentOffset ||
         m_lastAppliedMainToolbarContentRect != newMainToolbarRect;
     if (!changed) {
@@ -886,6 +887,16 @@ bool ScreenshotFloatingToolPaletteWindow::commitGeometryUpdate(bool preserveCont
 #endif
     if (!m_processingNativeDpiChange) {
         SNOW_SHOT_TOOLBAR_PERF_SCOPE("window.refresh_geometry.stable_physical_size");
+#if !defined(Q_OS_MACOS)
+        if (m_dpiController != nullptr && m_dpiController->hasBaseline() && windowSizeChanged &&
+            !physicalDragActive()) {
+            const qreal baselineDpr = m_referenceDevicePixelRatio > 0.0
+                                          ? m_referenceDevicePixelRatio
+                                          : m_dpiController->referenceDpr();
+            m_dpiController->captureBaseline(
+                baselineDpr, adqt::widgets::scaleControlSize(windowSize, currentDpr));
+        }
+#endif
         refreshStablePhysicalWindowSize();
     }
     return true;
@@ -926,28 +937,34 @@ void ScreenshotFloatingToolPaletteWindow::syncPalettePhysicalScale() {
     const adqt::widgets::AdControlScaleContext context =
         adqt::widgets::AdControlScaleContext::fromDprsAndContentScale(referenceDpr, currentDpr,
                                                                       m_paletteScaleMultiplier);
+    m_paletteHost->setScaleContext(context);
+    m_paletteHost->setShadowMargins(ScreenshotToolPaletteHost::defaultShadowMargins());
 #if !defined(Q_OS_MACOS)
     if (m_dpiController != nullptr && !m_dpiController->hasBaseline()) {
         // Establish the requested pixel extent before moving/resizing can deliver
         // DPI messages. Measuring an intermediate placement would freeze the old size.
-        const QSize physicalExtent = adqt::widgets::scaleControlSize(
-            kToolbarWindowPresetSize, referenceDpr * m_paletteScaleMultiplier);
+        m_paletteHost->prepareForDisplay();
+        const QSize physicalExtent =
+            adqt::widgets::scaleControlSize(fixedWindowSizeHint(), currentDpr);
         m_dpiController->captureBaseline(referenceDpr, physicalExtent);
     }
 #endif
-    m_paletteHost->setScaleContext(context);
-    m_paletteHost->setShadowMargins(ScreenshotToolPaletteHost::defaultShadowMargins());
 }
 
 void ScreenshotFloatingToolPaletteWindow::refreshStablePhysicalWindowSize() {
 #if !defined(Q_OS_MACOS)
     if (m_dpiController != nullptr) {
+        const qreal currentDpr = currentWindowDevicePixelRatio();
         // Normal layout/DPI synchronization only observes the established baseline.
-        if (!m_dpiController->hasBaseline())
-            m_dpiController->captureBaseline(targetDevicePixelRatio());
+        if (!m_dpiController->hasBaseline()) {
+            const qreal baselineDpr = m_referenceDevicePixelRatio > 0.0
+                                          ? m_referenceDevicePixelRatio
+                                          : targetDevicePixelRatio();
+            m_dpiController->captureBaseline(
+                baselineDpr, adqt::widgets::scaleControlSize(fixedWindowSizeHint(), currentDpr));
+        }
         m_dpiController->setPhysicalContentOffset(
-            QPointF(contentOffset() + mainToolbarContentRect().topLeft()) *
-            currentWindowDevicePixelRatio());
+            QPointF(contentOffset() + mainToolbarContentRect().topLeft()) * currentDpr);
     }
 #endif
 }
@@ -1341,11 +1358,21 @@ void ScreenshotFloatingToolPaletteWindow::endKeyboardFocusInteraction(QWidget* e
 }
 
 QSize ScreenshotFloatingToolPaletteWindow::fixedWindowSizeHint() const {
-    // Keep the native frame stable across tool changes on every platform. Cocoa's
-    // panel mask excludes the transparent reserve from native input routing.
+    // Keep the native frame stable across tool changes on every platform while
+    // expanding when custom or unstacked toolbar rows exceed the default preset.
+    // Cocoa's panel mask excludes the transparent reserve from native input routing.
     const qreal scale = m_paletteHost != nullptr ? m_paletteHost->physicalScale() : 1.0;
-    return QSize(qMax(1, qRound(kToolbarWindowPresetSize.width() * scale)),
-                 qMax(1, qRound(kToolbarWindowPresetSize.height() * scale)));
+    const QSize presetSize(qMax(1, qRound(kToolbarWindowPresetSize.width() * scale)),
+                           qMax(1, qRound(kToolbarWindowPresetSize.height() * scale)));
+    const ScreenshotToolPalette* toolPalette = palette();
+    if (toolPalette == nullptr) {
+        return presetSize;
+    }
+    const QSize paletteSize = toolPalette->size();
+    if (!paletteSize.isValid() || paletteSize.isEmpty()) {
+        return presetSize;
+    }
+    return presetSize.expandedTo(paletteSize);
 }
 
 QPoint ScreenshotFloatingToolPaletteWindow::contentOffset() const {
